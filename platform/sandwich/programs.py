@@ -4,6 +4,7 @@ Solana program constants and instruction types
 Centralized management of program IDs and instruction types
 to avoid hardcoding strings throughout the codebase.
 """
+from typing import Optional
 
 # ============================================================================
 # Built-in Programs (Solana native programs)
@@ -112,12 +113,20 @@ class AddressLookupTableProgram:
 # DEX Programs (Third-party)
 # ============================================================================
 
+class PumpFunProgram:
+    """Pump.fun Bonding Curve program"""
+    ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+
+    class Instructions:
+        BUY = "buy"
+        SELL = "sell"
+
+
 class PumpSwapProgram:
-    """PumpSwap DEX"""
+    """PumpSwap AMM program"""
     ID = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
 
     class Instructions:
-        # Note: These need to be decoded from raw instruction data
         BUY = "buy"
         SELL = "sell"
 
@@ -141,6 +150,71 @@ class OrcaProgram:
 
 
 # ============================================================================
+# Instruction Discriminators
+# ============================================================================
+
+# Anchor discriminators: sha256("global:<instruction_name>")[:8]
+# Only buy/sell related methods are decoded (arguments are not parsed).
+PUMP_FUN_BUY_SELL_DISCRIMINATORS = {
+    "buy": bytes([102, 6, 61, 18, 1, 218, 235, 234]),
+    "buy_v2": bytes([184, 23, 238, 97, 103, 197, 211, 61]),
+    "buy_v3": bytes([7, 5, 29, 196, 245, 23, 101, 80]),
+    "buy_exact_sol_in": bytes([56, 252, 116, 8, 158, 223, 205, 95]),
+    "buy_exact_quote_in_v2": bytes([194, 171, 28, 70, 104, 77, 91, 47]),
+    "buy_exact_quote_in_v3": bytes([225, 247, 80, 30, 213, 179, 132, 136]),
+    "sell": bytes([51, 230, 133, 164, 1, 127, 131, 173]),
+    "sell_v2": bytes([93, 246, 130, 60, 231, 233, 64, 178]),
+    "sell_v3": bytes([28, 146, 222, 119, 38, 196, 105, 213]),
+}
+
+PUMP_SWAP_DISCRIMINATORS = {
+    "buy": PUMP_FUN_BUY_SELL_DISCRIMINATORS["buy"],
+    "sell": PUMP_FUN_BUY_SELL_DISCRIMINATORS["sell"],
+}
+
+INSTRUCTION_DISCRIMINATORS = {
+    PumpFunProgram.ID: {disc: name for name, disc in PUMP_FUN_BUY_SELL_DISCRIMINATORS.items()},
+    PumpSwapProgram.ID: {disc: name for name, disc in PUMP_SWAP_DISCRIMINATORS.items()},
+}
+
+BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+_BASE58_INDEX = {char: idx for idx, char in enumerate(BASE58_ALPHABET)}
+
+
+def decode_base58(data: str) -> bytes:
+    """Decode a base58 string (raw instruction data) into bytes"""
+    num = 0
+    for char in data:
+        index = _BASE58_INDEX.get(char)
+        if index is None:
+            raise ValueError(f"Invalid base58 character: {char}")
+        num = num * 58 + index
+
+    raw = num.to_bytes((num.bit_length() + 7) // 8, "big")
+    leading_zeros = len(data) - len(data.lstrip("1"))
+    return b"\x00" * leading_zeros + raw
+
+
+def get_instruction_type_from_data(program_id: str, data: Optional[str]) -> Optional[str]:
+    """
+    Resolve the invoked method name from raw (base58) instruction data
+
+    Only the first 8 bytes (Anchor discriminator) are decoded;
+    instruction arguments are ignored.
+    """
+    discriminators = INSTRUCTION_DISCRIMINATORS.get(program_id)
+    if discriminators is None or not isinstance(data, str):
+        return None
+
+    try:
+        raw = decode_base58(data)
+    except ValueError:
+        return None
+
+    return discriminators.get(raw[:8])
+
+
+# ============================================================================
 # Program Registry
 # ============================================================================
 
@@ -155,6 +229,7 @@ BUILTIN_PROGRAMS = {
 }
 
 DEX_PROGRAMS = {
+    PumpFunProgram.ID: PumpFunProgram,
     PumpSwapProgram.ID: PumpSwapProgram,
     RaydiumProgram.ID: RaydiumProgram,
     OrcaProgram.ID: OrcaProgram,

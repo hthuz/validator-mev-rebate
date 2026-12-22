@@ -11,6 +11,7 @@ from sandwich.programs import (
     InstructionFilter,
     get_program_name,
     get_instruction_name,
+    get_instruction_type_from_data,
     is_builtin_program,
     is_dex_program
 )
@@ -153,18 +154,20 @@ class InstructionParser:
 
         # Try to get parsed info
         parsed = instruction.get('parsed', {})
+        data = instruction.get('data')
         instruction_type = None
         is_parsed = False
 
         if parsed:
             instruction_type = parsed.get('type')
             is_parsed = True
+        else:
+            # Raw instruction: recover the invoked method from the discriminator
+            instruction_type = get_instruction_type_from_data(program_id, data)
+            is_parsed = instruction_type is not None
 
         # Get accounts
         accounts = self._extract_accounts(instruction, account_keys)
-
-        # Get raw data
-        data = instruction.get('data')
 
         # Build instruction ID
         inner_str = f":{inner_index}" if inner_index is not None else ""

@@ -15,7 +15,7 @@ class TransactionParser:
     """
     Main transaction parser that coordinates:
     1. DEX-agnostic parsing (Token Program, System Program, etc.)
-    2. DEX-specific parsing (PumpSwap, Raydium, etc.)
+    2. DEX-specific parsing (PumpFun, PumpSwap, Raydium, etc.)
     3. All instruction calls (complete execution trace)
     """
 

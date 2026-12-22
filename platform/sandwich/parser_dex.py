@@ -5,7 +5,7 @@ from typing import Dict, Any, Optional, List
 from dataclasses import dataclass
 from abc import ABC, abstractmethod
 
-from sandwich.programs import PumpSwapProgram
+from sandwich.programs import PumpFunProgram, PumpSwapProgram
 from log import setup_logger
 
 logger = setup_logger(__name__)
@@ -49,13 +49,14 @@ class DexAdapter(ABC):
         pass
 
 
-class PumpSwapAdapter(DexAdapter):
-    """Adapter for PumpSwap DEX"""
+class PumpDexAdapter(DexAdapter):
+    """Shared adapter logic for Pump.fun Bonding Curve and PumpSwap AMM"""
 
-    PROGRAM_ID = PumpSwapProgram.ID
+    PROGRAM_ID: str
+    DEX_NAME: str
 
     def __init__(self):
-        logger.info("Initialized PumpSwapAdapter")
+        logger.info(f"Initialized {self.__class__.__name__}")
 
     def supports(self, program_id: str) -> bool:
         return program_id == self.PROGRAM_ID
@@ -67,7 +68,7 @@ class PumpSwapAdapter(DexAdapter):
         account_keys: List[str]
     ) -> Optional[SwapInfo]:
         """
-        Parse PumpSwap instruction
+        Parse a Pump instruction
 
         Note: Currently only extracts basic info from account structure.
         Full instruction decoding requires IDL parsing.
@@ -76,7 +77,7 @@ class PumpSwapAdapter(DexAdapter):
         if program_id != self.PROGRAM_ID:
             return None
 
-        # For now, just identify it's a PumpSwap instruction
+        # For now, just identify it's a pump instruction
         # TODO: Decode instruction data to get swap type (buy/sell)
         accounts = instruction.get('accounts', [])
         data = instruction.get('data', '')
@@ -89,7 +90,7 @@ class PumpSwapAdapter(DexAdapter):
         user = accounts[1] if len(accounts) > 1 else None
 
         return SwapInfo(
-            dex_name='PumpSwap',
+            dex_name=self.DEX_NAME,
             dex_program=self.PROGRAM_ID,
             pool=pool,
             user=user,
@@ -102,6 +103,20 @@ class PumpSwapAdapter(DexAdapter):
         )
 
 
+class PumpFunAdapter(PumpDexAdapter):
+    """Adapter for Pump.fun Bonding Curve"""
+
+    PROGRAM_ID = PumpFunProgram.ID
+    DEX_NAME = "PumpFun"
+
+
+class PumpSwapAdapter(PumpDexAdapter):
+    """Adapter for PumpSwap AMM"""
+
+    PROGRAM_ID = PumpSwapProgram.ID
+    DEX_NAME = "PumpSwap"
+
+
 class DexParser:
     """Main DEX parser with adapter registry"""
 
@@ -112,6 +127,7 @@ class DexParser:
 
     def _register_default_adapters(self):
         """Register built-in DEX adapters"""
+        self.register_adapter(PumpFunAdapter())
         self.register_adapter(PumpSwapAdapter())
 
     def register_adapter(self, adapter: DexAdapter):
