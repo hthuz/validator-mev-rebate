@@ -395,7 +395,8 @@ class TransactionGraphBuilder:
                   inner_index=instruction.inner_index,
                   stack_height=instruction.stack_height,
                   accounts=instruction.accounts,
-                  data=instruction.data)
+                  data=instruction.data,
+                  args=instruction.args)
 
     def get_node_statistics(self, G: nx.MultiDiGraph) -> Dict[str, Any]:
         """Get statistics about nodes in the graph"""

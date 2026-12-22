@@ -2,10 +2,16 @@
 DEX-specific parser for identifying and parsing DEX swap operations
 """
 from typing import Dict, Any, Optional, List
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from abc import ABC, abstractmethod
 
-from sandwich.programs import PumpFunProgram, PumpSwapProgram
+from sandwich.idl_parser import IdlInstructionParser, DecodedInstruction
+from sandwich.programs import (
+    PumpFunProgram,
+    PumpSwapProgram,
+    get_program_name,
+    is_dex_program
+)
 from log import setup_logger
 
 logger = setup_logger(__name__)
@@ -24,6 +30,10 @@ class SwapInfo:
     output_amount: Optional[str]
     instruction_index: int
     swap_type: Optional[str]  # 'buy', 'sell', 'swap', etc.
+    # IDL decoding details (filled when the program has an IDL)
+    accounts: Dict[str, str] = field(default_factory=dict)  # account name -> address
+    args: Dict[str, Any] = field(default_factory=dict)      # argument name -> value
+    decode_error: Optional[str] = None
 
     def __repr__(self):
         return (f"SwapInfo(dex={self.dex_name}, type={self.swap_type}, "
@@ -68,17 +78,14 @@ class PumpDexAdapter(DexAdapter):
         account_keys: List[str]
     ) -> Optional[SwapInfo]:
         """
-        Parse a Pump instruction
+        Fallback parsing used when the IDL does not match the instruction
 
-        Note: Currently only extracts basic info from account structure.
-        Full instruction decoding requires IDL parsing.
+        Only extracts basic info from the account structure.
         """
         program_id = instruction.get('programId', '')
         if program_id != self.PROGRAM_ID:
             return None
 
-        # For now, just identify it's a pump instruction
-        # TODO: Decode instruction data to get swap type (buy/sell)
         accounts = instruction.get('accounts', [])
         data = instruction.get('data', '')
 
@@ -118,10 +125,11 @@ class PumpSwapAdapter(PumpDexAdapter):
 
 
 class DexParser:
-    """Main DEX parser with adapter registry"""
+    """Main DEX parser: IDL based parsing first, adapter registry as fallback"""
 
     def __init__(self):
         self.adapters: List[DexAdapter] = []
+        self.idl_parser = IdlInstructionParser()
         self._register_default_adapters()
         logger.info("Initialized DexParser")
 
@@ -141,9 +149,19 @@ class DexParser:
         instruction_index: int,
         account_keys: List[str]
     ) -> Optional[SwapInfo]:
-        """Parse a DEX instruction using registered adapters"""
-        program_id = instruction.get('programId', '')
+        """
+        Parse a DEX instruction
 
+        The IDL is located by program id: if the program has an IDL and the
+        discriminator matches, the instruction name, named accounts and
+        arguments are decoded from it. Otherwise the instruction is left to
+        the registered adapters, keeping the original handling.
+        """
+        decoded = self.idl_parser.parse(instruction, account_keys)
+        if decoded is not None:
+            return self._build_swap_info(decoded, instruction_index)
+
+        program_id = instruction.get('programId', '')
         for adapter in self.adapters:
             if adapter.supports(program_id):
                 return adapter.parse_instruction(
@@ -151,6 +169,32 @@ class DexParser:
                 )
 
         return None
+
+    def _build_swap_info(
+        self,
+        decoded: DecodedInstruction,
+        instruction_index: int
+    ) -> SwapInfo:
+        """Build SwapInfo from the IDL parsing result"""
+        dex_name = get_program_name(decoded.program_id)
+        if not is_dex_program(decoded.program_id):
+            dex_name = decoded.program_name
+
+        return SwapInfo(
+            dex_name=dex_name,
+            dex_program=decoded.program_id,
+            pool=decoded.accounts.get('pool') or decoded.accounts.get('bonding_curve'),
+            user=decoded.accounts.get('user'),
+            input_mint=None,
+            input_amount=None,
+            output_mint=None,
+            output_amount=None,
+            instruction_index=instruction_index,
+            swap_type=decoded.instruction_name,
+            accounts=decoded.accounts,
+            args=decoded.args,
+            decode_error=decoded.decode_error
+        )
 
     def parse_instructions(
         self,

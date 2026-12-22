@@ -5,13 +5,13 @@ This module parses all instructions and creates a comprehensive call graph,
 regardless of whether we have DEX-specific adapters for them.
 """
 from typing import List, Dict, Any, Optional
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from sandwich.idl_parser import IdlInstructionParser, DecodedInstruction
 from sandwich.programs import (
     InstructionFilter,
     get_program_name,
     get_instruction_name,
-    get_instruction_type_from_data,
     is_builtin_program,
     is_dex_program
 )
@@ -46,6 +46,9 @@ class InstructionCall:
     is_dex: bool
     is_parsed: bool
 
+    # IDL decoded arguments (empty when the instruction is not IDL decoded)
+    args: Dict[str, Any] = field(default_factory=dict)
+
     def __repr__(self):
         inner_str = f":{self.inner_index}" if self.inner_index is not None else ""
         return f"InstructionCall({self.instruction_name} @ {self.outer_index}{inner_str})"
@@ -60,6 +63,7 @@ class InstructionParser:
     """
 
     def __init__(self):
+        self.idl_parser = IdlInstructionParser()
         logger.info("Initialized InstructionParser")
 
     def parse_transaction(
@@ -93,6 +97,9 @@ class InstructionParser:
                 inner_index=None,
                 account_keys=account_keys
             )
+
+            print("call type, call args", call.instruction_type, call.args)
+
 
             if not call:
                 continue
@@ -157,14 +164,19 @@ class InstructionParser:
         data = instruction.get('data')
         instruction_type = None
         is_parsed = False
+        args: Dict[str, Any] = {}
+        decoded: Optional[DecodedInstruction] = None
 
         if parsed:
             instruction_type = parsed.get('type')
             is_parsed = True
         else:
-            # Raw instruction: recover the invoked method from the discriminator
-            instruction_type = get_instruction_type_from_data(program_id, data)
-            is_parsed = instruction_type is not None
+            # Raw instruction: decode it with the IDL of its program (if any)
+            decoded = self.idl_parser.parse(instruction, account_keys)
+            if decoded is not None:
+                instruction_type = decoded.instruction_name
+                args = decoded.args
+                is_parsed = True
 
         # Get accounts
         accounts = self._extract_accounts(instruction, account_keys)
@@ -174,10 +186,17 @@ class InstructionParser:
         instruction_id = f"{signature}:{outer_index}{inner_str}"
 
         # Metadata
-        program_name = get_program_name(program_id)
-        instruction_name = get_instruction_name(program_id, instruction_type)
         is_builtin = is_builtin_program(program_id)
         is_dex = is_dex_program(program_id)
+
+        if decoded is not None and not is_dex:
+            # Program outside the registry: use the IDL metadata name
+            program_name = decoded.program_name
+            instruction_name = f"{program_name}::{instruction_type}"
+        else:
+            program_name = get_program_name(program_id)
+            instruction_name = get_instruction_name(program_id, instruction_type)
+
 
         return InstructionCall(
             instruction_id=instruction_id,
@@ -193,7 +212,8 @@ class InstructionParser:
             data=data,
             is_builtin=is_builtin,
             is_dex=is_dex,
-            is_parsed=is_parsed
+            is_parsed=is_parsed,
+            args=args
         )
 
     def _extract_accounts(

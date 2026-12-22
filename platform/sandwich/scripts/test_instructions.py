@@ -73,6 +73,9 @@ def main():
         print(f"    {indent}Program: {instr.program_id[:16]}...")
         print(f"    {indent}Accounts: {len(instr.accounts)}")
 
+        if instr.args:
+            print(f"    {indent}Args: {instr.args}")
+
         if instr.data and not instr.is_parsed:
             print(f"    {indent}Data: {instr.data[:32]}... (unparsed)")
 
