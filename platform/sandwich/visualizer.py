@@ -102,7 +102,7 @@ class GraphVisualizer:
         # Draw labels
         if show_labels:
             # Node labels
-            node_labels = {node: data.get('label', node.split(':')[1][:8])
+            node_labels = {node: data.get('label', node[:8] + '...')
                           for node, data in G.nodes(data=True)}
             nx.draw_networkx_labels(G, pos, node_labels, font_size=8,
                                    font_weight='bold', ax=ax)
@@ -114,7 +114,10 @@ class GraphVisualizer:
 
                 # Show amounts for transfer and sol_transfer edges
                 if edge_type in ['transfer', 'sol_transfer']:
+
                     amount = data.get('amount', '0')
+                    # print("amount", amount)
+
                     decimals = data.get('decimals')
 
                     # Format amount with decimals
@@ -147,11 +150,25 @@ class GraphVisualizer:
                 elif edge_type in ['invoke', 'initiates']:
                     instruction_type = data.get('instruction_type')
                     depth = data.get('depth', 1)
+
                     if instruction_type:
+                        # Parsed instruction - show type
                         label = f"{instruction_type}"
                         if depth > 1:
                             label += f" (d={depth})"
-                        edge_labels[(u, v, key)] = label
+                    else:
+                        # Unparsed instruction - show data prefix
+                        instruction_data = data.get('data', '')
+                        if instruction_data:
+                            # Show first 8 characters of base58 data
+                            label = f"{instruction_data[:8]}..."
+                        else:
+                            label = "unknown"
+
+                        if depth > 1:
+                            label += f" (d={depth})"
+
+                    edge_labels[(u, v, key)] = label
 
             # Draw edge labels with background
             if edge_labels:

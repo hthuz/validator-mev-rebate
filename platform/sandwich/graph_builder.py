@@ -64,6 +64,9 @@ class TransactionGraphBuilder:
         G.graph['num_transfers'] = parsed_tx['num_transfers']
         G.graph['num_swaps'] = parsed_tx.get('num_swaps', 0)
 
+        # Build account-mint relationships from preTokenBalances/postTokenBalances
+        self._build_account_mint_relationships(G, parsed_tx)
+
         # Add token transfers
         for transfer in parsed_tx.get('token_transfers', []):
             self._add_token_transfer_to_graph(G, transfer)
@@ -73,8 +76,8 @@ class TransactionGraphBuilder:
             self._add_sol_transfer_to_graph(G, transfer)
 
         # Add swap information
-        for swap in parsed_tx.get('swaps', []):
-            self._add_swap_to_graph(G, swap)
+        # for swap in parsed_tx.get('swaps', []):
+        #     self._add_swap_to_graph(G, swap)
 
         # Add invocation tree (program call hierarchy)
         if include_instructions:
@@ -84,55 +87,97 @@ class TransactionGraphBuilder:
 
         return G
 
-    def _add_token_transfer_to_graph(self, G: nx.MultiDiGraph, transfer: TokenTransfer):
-        """Add transfer information to graph"""
+    def _build_account_mint_relationships(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any]):
+        """
+        Build token account and mint relationships from preTokenBalances/postTokenBalances
 
-        # Add token account nodes
-        source_id = f"{self.TOKEN_ACCOUNT}:{transfer.source}"
-        dest_id = f"{self.TOKEN_ACCOUNT}:{transfer.destination}"
+        Uses account balance data to infer:
+        - Token account nodes
+        - Mint nodes
+        - has_mint edges (token_account -> mint)
+        - own edges (wallet -> token_account) if owner is available
+        """
+        account_keys = parsed_tx.get('account_keys', [])
+        pre_balances = parsed_tx.get('pre_token_balances', [])
+        post_balances = parsed_tx.get('post_token_balances', [])
 
-        if not G.has_node(source_id):
-            G.add_node(source_id,
-                      node_type=self.TOKEN_ACCOUNT,
-                      address=transfer.source,
-                      label=f"TA:{transfer.source[:8]}")
+        # Combine pre and post balances to get all accounts
+        all_balances = {}
+        for balance in pre_balances + post_balances:
+            account_index = balance.get('accountIndex')
+            if account_index is None or account_index >= len(account_keys):
+                continue
 
-        if not G.has_node(dest_id):
-            G.add_node(dest_id,
-                      node_type=self.TOKEN_ACCOUNT,
-                      address=transfer.destination,
-                      label=f"TA:{transfer.destination[:8]}")
+            account_address = account_keys[account_index]
+            mint = balance.get('mint')
+            owner = balance.get('owner')
 
-        # Add mint node if available
-        if transfer.mint:
-            mint_id = f"{self.MINT}:{transfer.mint}"
-            if not G.has_node(mint_id):
-                G.add_node(mint_id,
+            if account_address and mint:
+                all_balances[account_address] = {
+                    'mint': mint,
+                    'owner': owner
+                }
+
+        # Create nodes and edges
+        for account_address, info in all_balances.items():
+            mint = info['mint']
+            owner = info.get('owner')
+
+            # Add token account node (use address as ID)
+            if not G.has_node(account_address):
+                G.add_node(account_address,
+                          node_type=self.TOKEN_ACCOUNT,
+                          address=account_address,
+                          label=f"TA:{account_address[:8]}")
+
+            # Add mint node (use address as ID)
+            if not G.has_node(mint):
+                G.add_node(mint,
                           node_type=self.MINT,
-                          address=transfer.mint,
-                          label=f"Mint:{transfer.mint[:8]}")
+                          address=mint,
+                          label=f"Mint:{mint[:8]}")
 
-            # Connect token accounts to mint
-            if not G.has_edge(source_id, mint_id):
-                G.add_edge(source_id, mint_id, edge_type=self.HAS_MINT)
-            if not G.has_edge(dest_id, mint_id):
-                G.add_edge(dest_id, mint_id, edge_type=self.HAS_MINT)
+            # Add has_mint edge
+            if not G.has_edge(account_address, mint):
+                G.add_edge(account_address, mint, edge_type=self.HAS_MINT)
 
-        # Add authority node if available
-        if transfer.authority:
-            authority_id = f"{self.WALLET}:{transfer.authority}"
-            if not G.has_node(authority_id):
-                G.add_node(authority_id,
-                          node_type=self.WALLET,
-                          address=transfer.authority,
-                          label=f"Wallet:{transfer.authority[:8]}")
+            # Add owner relationship if available
+            if owner:
+                if not G.has_node(owner):
+                    G.add_node(owner,
+                              node_type=self.WALLET,
+                              address=owner,
+                              label=f"Wallet:{owner[:8]}")
 
-            # Connect authority to source (owns/controls)
-            if not G.has_edge(authority_id, source_id):
-                G.add_edge(authority_id, source_id, edge_type=self.OWN)
+                # Add own edge
+                if not G.has_edge(owner, account_address):
+                    G.add_edge(owner, account_address, edge_type=self.OWN)
+
+    def _add_token_transfer_to_graph(self, G: nx.MultiDiGraph, transfer: TokenTransfer):
+        """Add token transfer edge to graph (nodes/relationships created from token balances)"""
+
+        # Use addresses directly as node IDs
+        source_address = transfer.source
+        dest_address = transfer.destination
+
+        # Ensure nodes exist (fallback if not in token balances)
+        # token account nodes should already exist from _build_account_mint_relationships
+        if not G.has_node(source_address):
+            G.add_node(source_address,
+                    #   node_type=self.TOKEN_ACCOUNT,
+                      node_type=self.WALLET,
+                      address=source_address,
+                      label=f"WALLET:{source_address[:8]}")
+
+        if not G.has_node(dest_address):
+            G.add_node(dest_address,
+                    #   node_type=self.TOKEN_ACCOUNT,
+                      node_type=self.WALLET,
+                      address=dest_address,
+                      label=f"WALLET:{dest_address[:8]}")
 
         # Add transfer edge
-        G.add_edge(source_id, dest_id,
+        G.add_edge(source_address, dest_address,
                   edge_type=self.TRANSFER,
                   amount=transfer.amount,
                   decimals=transfer.decimals,
@@ -144,24 +189,24 @@ class TransactionGraphBuilder:
     def _add_sol_transfer_to_graph(self, G: nx.MultiDiGraph, transfer: SolTransfer):
         """Add SOL transfer to graph"""
 
-        # Add wallet nodes for source and destination
-        source_id = f"{self.WALLET}:{transfer.source}"
-        dest_id = f"{self.WALLET}:{transfer.destination}"
+        # Use addresses directly as node IDs
+        source_address = transfer.source
+        dest_address = transfer.destination
 
-        if not G.has_node(source_id):
-            G.add_node(source_id,
+        if not G.has_node(source_address):
+            G.add_node(source_address,
                       node_type=self.WALLET,
-                      address=transfer.source,
-                      label=f"Wallet:{transfer.source[:8]}")
+                      address=source_address,
+                      label=f"Wallet:{source_address[:8]}")
 
-        if not G.has_node(dest_id):
-            G.add_node(dest_id,
+        if not G.has_node(dest_address):
+            G.add_node(dest_address,
                       node_type=self.WALLET,
-                      address=transfer.destination,
-                      label=f"Wallet:{transfer.destination[:8]}")
+                      address=dest_address,
+                      label=f"Wallet:{dest_address[:8]}")
 
         # Add SOL transfer edge
-        G.add_edge(source_id, dest_id,
+        G.add_edge(source_address, dest_address,
                   edge_type=self.SOL_TRANSFER,
                   amount=transfer.lamports,
                   decimals=9,  # SOL has 9 decimals
@@ -172,29 +217,26 @@ class TransactionGraphBuilder:
     def _add_swap_to_graph(self, G: nx.MultiDiGraph, swap: SwapInfo):
         """Add DEX swap information to graph"""
 
-        # Add pool node if available
+        # Add pool node if available (use address as ID)
         if swap.pool:
-            pool_id = f"{self.POOL}:{swap.pool}"
-            if not G.has_node(pool_id):
-                G.add_node(pool_id,
+            if not G.has_node(swap.pool):
+                G.add_node(swap.pool,
                           node_type=self.POOL,
                           address=swap.pool,
                           dex=swap.dex_name,
                           label=f"Pool:{swap.pool[:8]}")
 
-        # Add user wallet node if available
+        # Add user wallet node if available (use address as ID)
         if swap.user:
-            user_id = f"{self.WALLET}:{swap.user}"
-            if not G.has_node(user_id):
-                G.add_node(user_id,
+            if not G.has_node(swap.user):
+                G.add_node(swap.user,
                           node_type=self.WALLET,
                           address=swap.user,
                           label=f"User:{swap.user[:8]}")
 
             # Connect user to pool with swap edge
             if swap.pool:
-                pool_id = f"{self.POOL}:{swap.pool}"
-                G.add_edge(user_id, pool_id,
+                G.add_edge(swap.user, swap.pool,
                           edge_type=self.SWAP,
                           dex=swap.dex_name,
                           swap_type=swap.swap_type,
@@ -207,7 +249,7 @@ class TransactionGraphBuilder:
         Creates program nodes and invoke edges (with instruction metadata on edges)
         """
         # Add transaction node as the root
-        tx_id = f"{self.TRANSACTION}:{tx_signature[:8]}"
+        tx_id = f"tx:{tx_signature[:16]}"
         if not G.has_node(tx_id):
             G.add_node(tx_id,
                       node_type=self.TRANSACTION,
@@ -231,7 +273,7 @@ class TransactionGraphBuilder:
             inner_instrs = inner_by_outer.get(outer.outer_index, [])
             for inner in inner_instrs:
                 # Parent is the outer instruction's program
-                parent_program_id = f"{self.PROGRAM}:{outer.program_id}"
+                parent_program_id = outer.program_id
                 self._add_invocation_edge(G, parent_program_id, inner, depth=2,
                                          parent_instruction=outer)
 
@@ -242,24 +284,24 @@ class TransactionGraphBuilder:
         Add an invocation edge from parent to program
 
         Args:
-            from_node_id: Parent node (transaction or program)
+            from_node_id: Parent node (transaction or program address)
             instruction: The instruction being invoked
             depth: Call depth (1 for outer, 2+ for inner)
             parent_instruction: Parent instruction for inner calls
         """
-        # Ensure program node exists
-        program_id = f"{self.PROGRAM}:{instruction.program_id}"
+        # Use program address directly as node ID
+        program_id = instruction.program_id
         if not G.has_node(program_id):
             G.add_node(program_id,
                       node_type=self.PROGRAM,
-                      address=instruction.program_id,
+                      address=program_id,
                       program_name=instruction.program_name,
                       is_builtin=instruction.is_builtin,
                       is_dex=instruction.is_dex,
                       label=instruction.program_name)
 
         # Determine edge type
-        if from_node_id.startswith(self.TRANSACTION):
+        if from_node_id.startswith('tx:'):
             edge_type = self.INITIATES
         else:
             edge_type = self.INVOKE

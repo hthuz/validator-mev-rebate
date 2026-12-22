@@ -71,6 +71,11 @@ class TransactionParser:
             signature, outer_instructions, inner_instructions, account_keys
         )
 
+        # Extract token balances
+        meta = tx.get('meta', {})
+        pre_token_balances = meta.get('preTokenBalances', [])
+        post_token_balances = meta.get('postTokenBalances', [])
+
         # Total transfers count
         total_transfers = len(token_transfers) + len(sol_transfers)
 
@@ -90,6 +95,8 @@ class TransactionParser:
             'sol_transfers': sol_transfers,
             'swaps': swaps,
             'instructions': instructions,
+            'pre_token_balances': pre_token_balances,
+            'post_token_balances': post_token_balances,
             'num_transfers': total_transfers,
             'num_token_transfers': len(token_transfers),
             'num_sol_transfers': len(sol_transfers),
