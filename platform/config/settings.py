@@ -23,7 +23,8 @@ CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD")
 CLICKHOUSE_DBNAME = os.getenv("CLICKHOUSE_DBNAME")
 
 # Data paths
-BLOCK_PATH = os.getenv("BLOCK_PATH")
+BLOCK_PATH = str(os.getenv("BLOCK_PATH"))
+SANDWICH_BLOCK_PATH = str(os.getenv("SANDWICH_BLOCK_PATH"))
 
 # Mitigation: slot 范围（inclusive，slot == block），每次推进 +1
 MITIGATION_START_SLOT = int(os.getenv("MITIGATION_START_SLOT", "346769956"))

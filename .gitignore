@@ -8,3 +8,4 @@ eth/rebate/searcher
 __pycache__
 ref
 .Trash-0
+.pytest_cache

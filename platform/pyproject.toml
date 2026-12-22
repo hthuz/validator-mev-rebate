@@ -11,10 +11,14 @@ dependencies = [
     "clickhouse-connect>=1.13.0",
     "Flask>=2.3.0",
     "flask-socketio>=5.7.2",
+    "matplotlib>=3.10.9",
+    "networkx>=3.4.2",
     "pandas>=2.0.0",
+    "pyarrow>=14.0.0",
     "python-dotenv>=1.0.0",
     "python-socketio>=5.18.1",
     "requests>=2.31.0",
+    "tqdm>=4.70.1",
 ]
 
 [project.optional-dependencies]

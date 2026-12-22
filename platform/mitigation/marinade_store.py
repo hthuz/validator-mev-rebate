@@ -23,7 +23,7 @@ def load_marinade_stake_ratios(epoch: int) -> Dict[str, float]:
 
     # validators = Reader(epoch).get_validators()
     r = Reader(epoch)
-    validators = r.valid_filter(r.get_validators(with_stake=True).values())
+    validators = r.valid_filter(list(r.get_validators(with_stake=True).values()))
     ratios: Dict[str, float] = {}
     for validator in validators:
         if not validator.activatedStake:
