@@ -83,7 +83,7 @@ def test_graph_builder():
     parser = TransactionParser()
     parsed = parser.parse_transaction(tx)
 
-    # Build graph without instructions (simple view)
+    # Build graph without invocation tree (simple view)
     builder = TransactionGraphBuilder()
     graph = builder.build_graph(parsed, include_instructions=False)
 
@@ -98,15 +98,15 @@ def test_graph_builder():
     assert stats['node_types']['mint'] == 2
     assert stats['node_types']['pool'] == 1
 
-    # Build graph with instructions (detailed view)
+    # Build graph with invocation tree (detailed view)
     graph_detailed = builder.build_graph(parsed, include_instructions=True)
 
-    # Verify detailed graph has more nodes
-    assert graph_detailed.number_of_nodes() > graph.number_of_nodes()
-    assert graph_detailed.number_of_edges() > graph.number_of_edges()
+    # Verify detailed graph has invocation tree
+    assert graph_detailed.number_of_nodes() == 16  # +1 transaction + 4 programs
+    assert graph_detailed.number_of_edges() == 25  # +13 invocation edges
 
     stats_detailed = builder.get_node_statistics(graph_detailed)
-    assert stats_detailed['node_types']['instruction'] == 13
+    assert stats_detailed['node_types']['transaction'] == 1
     assert stats_detailed['node_types']['program'] == 4
 
     # Check transfers

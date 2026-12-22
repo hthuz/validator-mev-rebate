@@ -17,11 +17,11 @@ class GraphVisualizer:
 
     # Node color scheme
     NODE_COLORS = {
-        'wallet': '#FF6B6B',           # Red
+        'transaction': '#E74C3C',      # Red
+        'wallet': '#FF6B6B',           # Light red
         'token_account': '#4ECDC4',    # Teal
         'mint': '#FFE66D',             # Yellow
         'pool': '#9B59B6',             # Purple
-        'instruction': '#E8F5E9',      # Light green
         'program': '#95E1D3',          # Green
         'unknown': '#CCCCCC'           # Gray
     }
@@ -31,9 +31,8 @@ class GraphVisualizer:
         'transfer': '#E74C3C',         # Red (token transfer)
         'sol_transfer': '#3498DB',     # Blue (SOL transfer)
         'swap': '#9B59B6',             # Purple (DEX swap)
-        'calls': '#16A085',            # Teal (instruction calls program)
-        'cpi': '#F39C12',              # Orange (CPI relationship)
-        'executes': '#7F8C8D',         # Gray (tx executes instruction)
+        'initiates': '#E67E22',        # Orange (tx initiates program)
+        'invoke': '#F39C12',           # Light orange (program invokes program, CPI)
         'own': '#2ECC71',              # Green (ownership)
         'has_mint': '#F39C12',         # Orange (mint association)
         'default': '#95A5A6'           # Gray
@@ -108,7 +107,7 @@ class GraphVisualizer:
             nx.draw_networkx_labels(G, pos, node_labels, font_size=8,
                                    font_weight='bold', ax=ax)
 
-            # Edge labels (amounts for transfer edges)
+            # Edge labels (amounts for transfer edges, instruction names for invocations)
             edge_labels = {}
             for u, v, key, data in G.edges(keys=True, data=True):
                 edge_type = data.get('edge_type')
@@ -143,6 +142,16 @@ class GraphVisualizer:
                         label += " SOL"
 
                     edge_labels[(u, v, key)] = label
+
+                # Show instruction type for invoke/initiates edges
+                elif edge_type in ['invoke', 'initiates']:
+                    instruction_type = data.get('instruction_type')
+                    depth = data.get('depth', 1)
+                    if instruction_type:
+                        label = f"{instruction_type}"
+                        if depth > 1:
+                            label += f" (d={depth})"
+                        edge_labels[(u, v, key)] = label
 
             # Draw edge labels with background
             if edge_labels:
@@ -202,8 +211,8 @@ class GraphVisualizer:
         """Create hierarchical layout based on node types"""
         # Group nodes by type
         layers = {
+            'transaction': [],
             'wallet': [],
-            'instruction': [],
             'program': [],
             'pool': [],
             'token_account': [],
@@ -220,8 +229,8 @@ class GraphVisualizer:
 
         pos = {}
         y_positions = {
-            'wallet': 5,
-            'instruction': 4,
+            'transaction': 5,
+            'wallet': 4,
             'program': 3,
             'pool': 2.5,
             'token_account': 2,

@@ -21,18 +21,16 @@ class TransactionGraphBuilder:
     PROGRAM = "program"
     MINT = "mint"
     POOL = "pool"
-    INSTRUCTION = "instruction"
+    TRANSACTION = "transaction"
 
     # Edge types
     TRANSFER = "transfer"
     SOL_TRANSFER = "sol_transfer"
-    INVOKE = "invoke"
+    INVOKE = "invoke"           # Program invokes another program (CPI)
     OWN = "own"
     HAS_MINT = "has_mint"
     SWAP = "swap"
-    EXECUTES = "executes"  # Transaction -> Instruction
-    CALLS = "calls"        # Instruction -> Program
-    CPI = "cpi"            # Instruction -> Instruction (parent -> child)
+    INITIATES = "initiates"     # Transaction initiates program call
 
     def __init__(self):
         logger.info("Initialized TransactionGraphBuilder")
@@ -78,10 +76,9 @@ class TransactionGraphBuilder:
         for swap in parsed_tx.get('swaps', []):
             self._add_swap_to_graph(G, swap)
 
-        # Add instruction nodes and execution flow (optional)
+        # Add invocation tree (program call hierarchy)
         if include_instructions:
-            for instruction in parsed_tx.get('instructions', []):
-                self._add_instruction_to_graph(G, instruction, signature)
+            self._build_invocation_tree(G, parsed_tx.get('instructions', []), signature)
 
         logger.info(f"Graph built: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
 
@@ -203,36 +200,54 @@ class TransactionGraphBuilder:
                           swap_type=swap.swap_type,
                           instruction_index=swap.instruction_index)
 
-    def _add_instruction_to_graph(self, G: nx.MultiDiGraph, instruction: InstructionCall, tx_signature: str):
-        """Add instruction node and its relationships to graph"""
+    def _build_invocation_tree(self, G: nx.MultiDiGraph, instructions: List[InstructionCall], tx_signature: str):
+        """
+        Build program invocation tree from instructions
 
-        # Create instruction node
-        instr_id = f"{self.INSTRUCTION}:{instruction.instruction_id}"
+        Creates program nodes and invoke edges (with instruction metadata on edges)
+        """
+        # Add transaction node as the root
+        tx_id = f"{self.TRANSACTION}:{tx_signature[:8]}"
+        if not G.has_node(tx_id):
+            G.add_node(tx_id,
+                      node_type=self.TRANSACTION,
+                      signature=tx_signature,
+                      label=f"TX:{tx_signature[:8]}")
 
-        if not G.has_node(instr_id):
-            # Determine label
-            if instruction.is_inner:
-                label = f"I{instruction.outer_index}:{instruction.inner_index}"
-            else:
-                label = f"I{instruction.outer_index}"
+        # Group instructions by outer_index to build tree
+        outer_instructions = [i for i in instructions if not i.is_inner]
+        inner_by_outer = {}
+        for instr in instructions:
+            if instr.is_inner:
+                if instr.outer_index not in inner_by_outer:
+                    inner_by_outer[instr.outer_index] = []
+                inner_by_outer[instr.outer_index].append(instr)
 
-            G.add_node(instr_id,
-                      node_type=self.INSTRUCTION,
-                      instruction_id=instruction.instruction_id,
-                      program_id=instruction.program_id,
-                      program_name=instruction.program_name,
-                      instruction_type=instruction.instruction_type,
-                      instruction_name=instruction.instruction_name,
-                      is_inner=instruction.is_inner,
-                      is_parsed=instruction.is_parsed,
-                      is_builtin=instruction.is_builtin,
-                      is_dex=instruction.is_dex,
-                      outer_index=instruction.outer_index,
-                      inner_index=instruction.inner_index,
-                      stack_height=instruction.stack_height,
-                      label=label)
+        # Process each outer instruction and its inner instructions
+        for outer in outer_instructions:
+            self._add_invocation_edge(G, tx_id, outer, depth=1)
 
-        # Add program node if not exists
+            # Process inner instructions (CPI calls)
+            inner_instrs = inner_by_outer.get(outer.outer_index, [])
+            for inner in inner_instrs:
+                # Parent is the outer instruction's program
+                parent_program_id = f"{self.PROGRAM}:{outer.program_id}"
+                self._add_invocation_edge(G, parent_program_id, inner, depth=2,
+                                         parent_instruction=outer)
+
+    def _add_invocation_edge(self, G: nx.MultiDiGraph, from_node_id: str,
+                            instruction: InstructionCall, depth: int,
+                            parent_instruction: InstructionCall = None):
+        """
+        Add an invocation edge from parent to program
+
+        Args:
+            from_node_id: Parent node (transaction or program)
+            instruction: The instruction being invoked
+            depth: Call depth (1 for outer, 2+ for inner)
+            parent_instruction: Parent instruction for inner calls
+        """
+        # Ensure program node exists
         program_id = f"{self.PROGRAM}:{instruction.program_id}"
         if not G.has_node(program_id):
             G.add_node(program_id,
@@ -241,19 +256,27 @@ class TransactionGraphBuilder:
                       program_name=instruction.program_name,
                       is_builtin=instruction.is_builtin,
                       is_dex=instruction.is_dex,
-                      label=f"{instruction.program_name}")
+                      label=instruction.program_name)
 
-        # Connect instruction to program
-        if not G.has_edge(instr_id, program_id):
-            G.add_edge(instr_id, program_id, edge_type=self.CALLS)
+        # Determine edge type
+        if from_node_id.startswith(self.TRANSACTION):
+            edge_type = self.INITIATES
+        else:
+            edge_type = self.INVOKE
 
-        # Connect to parent instruction (CPI relationship)
-        if instruction.is_inner:
-            # Find parent instruction (outer instruction at same outer_index)
-            parent_id = f"{self.INSTRUCTION}:{tx_signature}:{instruction.outer_index}"
-            if G.has_node(parent_id):
-                G.add_edge(parent_id, instr_id, edge_type=self.CPI,
-                          stack_height=instruction.stack_height)
+        # Add edge with instruction metadata
+        G.add_edge(from_node_id, program_id,
+                  edge_type=edge_type,
+                  instruction_id=instruction.instruction_id,
+                  instruction_type=instruction.instruction_type,
+                  instruction_name=instruction.instruction_name,
+                  is_parsed=instruction.is_parsed,
+                  depth=depth,
+                  outer_index=instruction.outer_index,
+                  inner_index=instruction.inner_index,
+                  stack_height=instruction.stack_height,
+                  accounts=instruction.accounts,
+                  data=instruction.data)
 
     def get_node_statistics(self, G: nx.MultiDiGraph) -> Dict[str, Any]:
         """Get statistics about nodes in the graph"""

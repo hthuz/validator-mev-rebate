@@ -82,6 +82,9 @@ class InstructionParser:
         """
         calls = []
 
+
+        print("inner instructions", inner_instructions)
+        print("outter instructions", outer_instructions)
         # Parse outer instructions
         for idx, instruction in enumerate(outer_instructions):
             call = self._parse_instruction(

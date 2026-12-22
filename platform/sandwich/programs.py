@@ -183,6 +183,13 @@ class InstructionFilter:
         (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.SET_COMPUTE_UNIT_PRICE),
         (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.REQUEST_HEAP_FRAME),
         (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT),
+        (ComputeBudgetProgram.ID, None),
+        # skip token program transfer because they are handled by agnostic parser
+        (TokenProgram.ID, TokenProgram.Instructions.TRANSFER),
+        (TokenProgram.ID, TokenProgram.Instructions.TRANSFER_CHECKED),
+        (Token2022Program.ID, Token2022Program.Instructions.TRANSFER),
+        (Token2022Program.ID, Token2022Program.Instructions.TRANSFER_CHECKED),
+        (SystemProgram.ID, SystemProgram.Instructions.TRANSFER),
         (MemoProgram.ID, None),  # Skip all memo instructions
     }
 
