@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from sandwich.programs import (
     SystemProgram,
     TokenProgram,
-    Token2022Program
+    Token2022Program,
+    AssociatedTokenProgram
 )
 from log import setup_logger
 
@@ -48,6 +49,22 @@ class SolTransfer:
                 f"lamports={self.lamports})")
 
 
+@dataclass
+class AssociatedTokenAccountCreation:
+    """Associated Token Account creation"""
+    account: str  # The created token account
+    wallet: str   # Owner wallet
+    mint: str     # Token mint
+    instruction_type: str  # 'create' or 'createIdempotent'
+    instruction_index: int
+    is_inner: bool
+    stack_height: Optional[int]
+
+    def __repr__(self):
+        return (f"AssociatedTokenAccountCreation({self.wallet[:8]}... owns "
+                f"{self.account[:8]}... for mint {self.mint[:8]}...)")
+
+
 class AgnosticParser:
     """Parse common Solana program instructions (Token, System, etc.)"""
 
@@ -55,7 +72,8 @@ class AgnosticParser:
         self.supported_programs = {
             TokenProgram.ID,
             Token2022Program.ID,
-            SystemProgram.ID
+            SystemProgram.ID,
+            AssociatedTokenProgram.ID
         }
         logger.info("Initialized AgnosticParser")
 
@@ -86,6 +104,12 @@ class AgnosticParser:
         # System program
         if program_id == SystemProgram.ID:
             return self._parse_system_instruction(
+                instruction, instruction_index, is_inner, stack_height
+            )
+
+        # Associated Token Program
+        if program_id == AssociatedTokenProgram.ID:
+            return self._parse_associated_token_instruction(
                 instruction, instruction_index, is_inner, stack_height
             )
 
@@ -167,6 +191,41 @@ class AgnosticParser:
             stack_height=stack_height
         )
 
+    def _parse_associated_token_instruction(
+        self,
+        instruction: Dict[str, Any],
+        instruction_index: int,
+        is_inner: bool,
+        stack_height: Optional[int]
+    ) -> Optional[AssociatedTokenAccountCreation]:
+        """Parse Associated Token Program instruction"""
+        parsed = instruction.get('parsed', {})
+        if not parsed:
+            return None
+
+        instruction_type = parsed.get('type', '')
+        if instruction_type not in [AssociatedTokenProgram.Instructions.CREATE,
+                                    AssociatedTokenProgram.Instructions.CREATE_IDEMPOTENT]:
+            return None
+
+        info = parsed.get('info', {})
+        account = info.get('account', '')
+        wallet = info.get('wallet', '')
+        mint = info.get('mint', '')
+
+        if not (account and wallet and mint):
+            return None
+
+        return AssociatedTokenAccountCreation(
+            account=account,
+            wallet=wallet,
+            mint=mint,
+            instruction_type=instruction_type,
+            instruction_index=instruction_index,
+            is_inner=is_inner,
+            stack_height=stack_height
+        )
+
     def parse_instructions(
         self,
         outer_instructions: List[Dict[str, Any]],
@@ -178,11 +237,13 @@ class AgnosticParser:
         Returns:
             {
                 'token_transfers': [TokenTransfer, ...],
-                'sol_transfers': [SolTransfer, ...]
+                'sol_transfers': [SolTransfer, ...],
+                'ata_creations': [AssociatedTokenAccountCreation, ...]
             }
         """
         token_transfers = []
         sol_transfers = []
+        ata_creations = []
 
         # Parse outer instructions
         for idx, instruction in enumerate(outer_instructions):
@@ -191,6 +252,8 @@ class AgnosticParser:
                 token_transfers.append(result)
             elif isinstance(result, SolTransfer):
                 sol_transfers.append(result)
+            elif isinstance(result, AssociatedTokenAccountCreation):
+                ata_creations.append(result)
 
         # Parse inner instructions
         for inner_group in inner_instructions:
@@ -206,11 +269,15 @@ class AgnosticParser:
                     token_transfers.append(result)
                 elif isinstance(result, SolTransfer):
                     sol_transfers.append(result)
+                elif isinstance(result, AssociatedTokenAccountCreation):
+                    ata_creations.append(result)
 
         logger.info(f"Parsed {len(token_transfers)} token transfers, "
-                   f"{len(sol_transfers)} SOL transfers")
+                   f"{len(sol_transfers)} SOL transfers, "
+                   f"{len(ata_creations)} ATA creations")
 
         return {
             'token_transfers': token_transfers,
-            'sol_transfers': sol_transfers
+            'sol_transfers': sol_transfers,
+            'ata_creations': ata_creations
         }

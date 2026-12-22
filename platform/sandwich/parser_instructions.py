@@ -81,10 +81,8 @@ class InstructionParser:
             List of InstructionCall objects
         """
         calls = []
+        filtered_instruction_ids = set()  # Track filtered instructions for cascading
 
-
-        print("inner instructions", inner_instructions)
-        print("outter instructions", outer_instructions)
         # Parse outer instructions
         for idx, instruction in enumerate(outer_instructions):
             call = self._parse_instruction(
@@ -95,10 +93,17 @@ class InstructionParser:
                 account_keys=account_keys
             )
 
-            if call and not InstructionFilter.should_skip(call.program_id, call.instruction_type):
-                calls.append(call)
+            if not call:
+                continue
 
-        # Parse inner instructions
+            # Check if should be filtered
+            if InstructionFilter.should_skip(call.program_id, call.instruction_type):
+                filtered_instruction_ids.add(call.instruction_id)
+                continue
+
+            calls.append(call)
+
+        # Parse inner instructions with cascading filter
         for inner_group in inner_instructions:
             outer_idx = inner_group.get('index', -1)
             instructions = inner_group.get('instructions', [])
@@ -114,10 +119,21 @@ class InstructionParser:
                     stack_height=stack_height
                 )
 
-                if call and not InstructionFilter.should_skip(call.program_id, call.instruction_type):
-                    calls.append(call)
+                if not call:
+                    continue
 
-        logger.info(f"Parsed {len(calls)} instruction calls")
+                # Cascading filter: skip if parent is filtered
+                if InstructionFilter.should_skip_with_children(call.instruction_id, filtered_instruction_ids):
+                    continue
+
+                # Check if should be filtered
+                if InstructionFilter.should_skip(call.program_id, call.instruction_type):
+                    filtered_instruction_ids.add(call.instruction_id)
+                    continue
+
+                calls.append(call)
+
+        logger.info(f"Parsed {len(calls)} instruction calls ({len(filtered_instruction_ids)} filtered)")
         return calls
 
     def _parse_instruction(

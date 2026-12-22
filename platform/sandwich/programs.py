@@ -184,12 +184,15 @@ class InstructionFilter:
         (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.REQUEST_HEAP_FRAME),
         (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT),
         (ComputeBudgetProgram.ID, None),
-        # skip token program transfer because they are handled by agnostic parser
+        # Skip token program transfer because they are handled by agnostic parser
         (TokenProgram.ID, TokenProgram.Instructions.TRANSFER),
         (TokenProgram.ID, TokenProgram.Instructions.TRANSFER_CHECKED),
         (Token2022Program.ID, Token2022Program.Instructions.TRANSFER),
         (Token2022Program.ID, Token2022Program.Instructions.TRANSFER_CHECKED),
         (SystemProgram.ID, SystemProgram.Instructions.TRANSFER),
+        # Skip Associated Token Program (redundant with token balances)
+        (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE),
+        (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE_IDEMPOTENT),
         (MemoProgram.ID, None),  # Skip all memo instructions
     }
 
@@ -214,6 +217,32 @@ class InstructionFilter:
             return True
 
         return False
+
+    @staticmethod
+    def should_skip_with_children(instruction_id: str, filtered_parents: set) -> bool:
+        """
+        Check if instruction should be skipped due to parent being filtered
+
+        Implements cascading filter: if parent instruction is filtered,
+        all its child instructions (CPI calls) are also filtered.
+
+        Args:
+            instruction_id: Instruction ID (format: "tx_sig:outer_idx" or "tx_sig:outer_idx:inner_idx")
+            filtered_parents: Set of filtered instruction IDs
+
+        Returns:
+            True if any parent instruction is filtered
+        """
+        # Parse instruction ID
+        parts = instruction_id.split(':')
+        if len(parts) < 3:
+            # Outer instruction (format: tx_sig:outer_idx), no parent
+            return False
+
+        # Inner instruction (format: tx_sig:outer_idx:inner_idx)
+        # Check if outer instruction (parent) is filtered
+        outer_instruction_id = ':'.join(parts[:2])  # tx_sig:outer_idx
+        return outer_instruction_id in filtered_parents
 
 
 # ============================================================================

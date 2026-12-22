@@ -62,6 +62,7 @@ class TransactionParser:
         )
         token_transfers = agnostic_results['token_transfers']
         sol_transfers = agnostic_results['sol_transfers']
+        ata_creations = agnostic_results['ata_creations']
 
         # Parse with DEX-specific parser
         swaps = self.dex_parser.parse_instructions(outer_instructions, account_keys)
@@ -83,6 +84,7 @@ class TransactionParser:
             f"Transaction {signature}: "
             f"{len(token_transfers)} token transfers, "
             f"{len(sol_transfers)} SOL transfers, "
+            f"{len(ata_creations)} ATA creations, "
             f"{len(swaps)} DEX swaps, "
             f"{len(instructions)} instructions"
         )
@@ -93,6 +95,7 @@ class TransactionParser:
             'account_keys': account_keys,
             'token_transfers': token_transfers,
             'sol_transfers': sol_transfers,
+            'ata_creations': ata_creations,
             'swaps': swaps,
             'instructions': instructions,
             'pre_token_balances': pre_token_balances,
@@ -100,6 +103,7 @@ class TransactionParser:
             'num_transfers': total_transfers,
             'num_token_transfers': len(token_transfers),
             'num_sol_transfers': len(sol_transfers),
+            'num_ata_creations': len(ata_creations),
             'num_swaps': len(swaps),
             'num_instructions': len(instructions),
             'fee': tx.get('meta', {}).get('fee', 0),

@@ -4,7 +4,7 @@ Graph builder for constructing transaction graphs from parsed data
 from typing import List, Dict, Any, Set, Tuple
 import networkx as nx
 
-from sandwich.parser_agnostic import TokenTransfer, SolTransfer
+from sandwich.parser_agnostic import TokenTransfer, SolTransfer, AssociatedTokenAccountCreation
 from sandwich.parser_dex import SwapInfo
 from sandwich.parser_instructions import InstructionCall
 from log import setup_logger
@@ -64,8 +64,15 @@ class TransactionGraphBuilder:
         G.graph['num_transfers'] = parsed_tx['num_transfers']
         G.graph['num_swaps'] = parsed_tx.get('num_swaps', 0)
 
+        # Build decimals lookup from token balances
+        self.decimals_lookup = self._build_decimals_lookup(parsed_tx)
+
         # Build account-mint relationships from preTokenBalances/postTokenBalances
         self._build_account_mint_relationships(G, parsed_tx)
+
+        # Add ATA creations (creates own and has_mint edges)
+        for ata in parsed_tx.get('ata_creations', []):
+            self._add_ata_creation_to_graph(G, ata)
 
         # Add token transfers
         for transfer in parsed_tx.get('token_transfers', []):
@@ -86,6 +93,30 @@ class TransactionGraphBuilder:
         logger.info(f"Graph built: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
 
         return G
+
+    def _build_decimals_lookup(self, parsed_tx: Dict[str, Any]) -> Dict[str, int]:
+        """
+        Build a lookup table: account_address -> decimals
+        from preTokenBalances and postTokenBalances
+        """
+        account_keys = parsed_tx.get('account_keys', [])
+        pre_balances = parsed_tx.get('pre_token_balances', [])
+        post_balances = parsed_tx.get('post_token_balances', [])
+
+        decimals_lookup = {}
+        for balance in pre_balances + post_balances:
+            account_index = balance.get('accountIndex')
+            if account_index is None or account_index >= len(account_keys):
+                continue
+
+            account_address = account_keys[account_index]
+            ui_token_amount = balance.get('uiTokenAmount', {})
+            decimals = ui_token_amount.get('decimals')
+
+            if account_address and decimals is not None:
+                decimals_lookup[account_address] = decimals
+
+        return decimals_lookup
 
     def _build_account_mint_relationships(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any]):
         """
@@ -153,6 +184,46 @@ class TransactionGraphBuilder:
                 if not G.has_edge(owner, account_address):
                     G.add_edge(owner, account_address, edge_type=self.OWN)
 
+    def _add_ata_creation_to_graph(self, G: nx.MultiDiGraph, ata: AssociatedTokenAccountCreation):
+        """
+        Add Associated Token Account creation to graph
+
+        Creates:
+        - Token account node
+        - Wallet (owner) node
+        - Mint node
+        - OWN edge: wallet -> token account
+        - HAS_MINT edge: token account -> mint
+        """
+        # Add token account node
+        if not G.has_node(ata.account):
+            G.add_node(ata.account,
+                      node_type=self.TOKEN_ACCOUNT,
+                      address=ata.account,
+                      label=f"TA:{ata.account[:8]}")
+
+        # Add wallet node
+        if not G.has_node(ata.wallet):
+            G.add_node(ata.wallet,
+                      node_type=self.WALLET,
+                      address=ata.wallet,
+                      label=f"Wallet:{ata.wallet[:8]}")
+
+        # Add mint node
+        if not G.has_node(ata.mint):
+            G.add_node(ata.mint,
+                      node_type=self.MINT,
+                      address=ata.mint,
+                      label=f"Mint:{ata.mint[:8]}")
+
+        # Add OWN edge: wallet -> token account
+        if not G.has_edge(ata.wallet, ata.account):
+            G.add_edge(ata.wallet, ata.account, edge_type=self.OWN)
+
+        # Add HAS_MINT edge: token account -> mint
+        if not G.has_edge(ata.account, ata.mint):
+            G.add_edge(ata.account, ata.mint, edge_type=self.HAS_MINT)
+
     def _add_token_transfer_to_graph(self, G: nx.MultiDiGraph, transfer: TokenTransfer):
         """Add token transfer edge to graph (nodes/relationships created from token balances)"""
 
@@ -176,11 +247,17 @@ class TransactionGraphBuilder:
                       address=dest_address,
                       label=f"WALLET:{dest_address[:8]}")
 
+        # Get decimals: use transfer.decimals if available, otherwise lookup from token balances
+        decimals = transfer.decimals
+        if decimals is None:
+            # Try to get from source or destination account
+            decimals = self.decimals_lookup.get(source_address) or self.decimals_lookup.get(dest_address)
+
         # Add transfer edge
         G.add_edge(source_address, dest_address,
                   edge_type=self.TRANSFER,
                   amount=transfer.amount,
-                  decimals=transfer.decimals,
+                  decimals=decimals,
                   transfer_type=transfer.transfer_type,
                   instruction_index=transfer.instruction_index,
                   is_inner=transfer.is_inner,
