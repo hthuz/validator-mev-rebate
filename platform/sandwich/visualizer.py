@@ -15,21 +15,27 @@ logger = setup_logger(__name__)
 class GraphVisualizer:
     """Visualize transaction graphs"""
 
-    # Color scheme for different node types
+    # Node color scheme
     NODE_COLORS = {
         'wallet': '#FF6B6B',           # Red
         'token_account': '#4ECDC4',    # Teal
         'mint': '#FFE66D',             # Yellow
-        'program': '#95E1D3',          # Light green
+        'pool': '#9B59B6',             # Purple
+        'instruction': '#E8F5E9',      # Light green
+        'program': '#95E1D3',          # Green
         'unknown': '#CCCCCC'           # Gray
     }
 
-    # Edge colors for different edge types
+    # Edge colors
     EDGE_COLORS = {
-        'transfer': '#E74C3C',         # Red
-        'invoke': '#3498DB',           # Blue
-        'own': '#2ECC71',              # Green
-        'has_mint': '#F39C12',         # Orange
+        'transfer': '#E74C3C',         # Red (token transfer)
+        'sol_transfer': '#3498DB',     # Blue (SOL transfer)
+        'swap': '#9B59B6',             # Purple (DEX swap)
+        'calls': '#16A085',            # Teal (instruction calls program)
+        'cpi': '#F39C12',              # Orange (CPI relationship)
+        'executes': '#7F8C8D',         # Gray (tx executes instruction)
+        'own': '#2ECC71',              # Green (ownership)
+        'has_mint': '#F39C12',         # Orange (mint association)
         'default': '#95A5A6'           # Gray
     }
 
@@ -105,7 +111,10 @@ class GraphVisualizer:
             # Edge labels (amounts for transfer edges)
             edge_labels = {}
             for u, v, key, data in G.edges(keys=True, data=True):
-                if data.get('edge_type') == 'transfer':
+                edge_type = data.get('edge_type')
+
+                # Show amounts for transfer and sol_transfer edges
+                if edge_type in ['transfer', 'sol_transfer']:
                     amount = data.get('amount', '0')
                     decimals = data.get('decimals')
 
@@ -128,6 +137,10 @@ class GraphVisualizer:
                             label = amount[:10] + "..."
                         else:
                             label = amount
+
+                    # Add suffix for SOL transfers
+                    if edge_type == 'sol_transfer':
+                        label += " SOL"
 
                     edge_labels[(u, v, key)] = label
 
@@ -190,18 +203,30 @@ class GraphVisualizer:
         # Group nodes by type
         layers = {
             'wallet': [],
+            'instruction': [],
+            'program': [],
+            'pool': [],
             'token_account': [],
-            'mint': [],
-            'program': []
+            'mint': []
         }
 
         for node, data in G.nodes(data=True):
             node_type = data.get('node_type', 'unknown')
             if node_type in layers:
                 layers[node_type].append(node)
+            else:
+                # Put unknown types with wallets
+                layers['wallet'].append(node)
 
         pos = {}
-        y_positions = {'wallet': 3, 'token_account': 2, 'mint': 1, 'program': 0}
+        y_positions = {
+            'wallet': 5,
+            'instruction': 4,
+            'program': 3,
+            'pool': 2.5,
+            'token_account': 2,
+            'mint': 1
+        }
 
         for node_type, nodes in layers.items():
             if not nodes:

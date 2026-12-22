@@ -9,7 +9,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import json
 from sandwich.data_loader import TransactionDataLoader
-from sandwich.transaction_parser import TransactionParser, TokenTransfer
+from sandwich.transaction_parser import TransactionParser
+from sandwich.parser_agnostic import TokenTransfer, SolTransfer
+from sandwich.parser_dex import SwapInfo
 from sandwich.graph_builder import TransactionGraphBuilder
 from sandwich.visualizer import GraphVisualizer
 
@@ -36,20 +38,35 @@ def test_transaction_parser():
 
     assert parsed['signature'] == 'rJxCJ4jdABjqymccWgiWY8UZdgy2Cv2k6i7oQbftjzU631eH3Eo6rQmEsCEqkBs5cWCiKAok77jYdvwnq3s5Hhq'
     assert parsed['slot'] == 343195980
-    assert parsed['num_transfers'] == 3
+    assert parsed['num_transfers'] == 4  # 3 token + 1 SOL
+    assert parsed['num_token_transfers'] == 3
+    assert parsed['num_sol_transfers'] == 1
+    assert parsed['num_swaps'] == 1
     assert parsed['success'] is True
 
-    # Verify transfer details
-    transfers = parsed['transfers']
-    assert len(transfers) == 3
-    assert all(isinstance(t, TokenTransfer) for t in transfers)
+    # Verify token transfers
+    token_transfers = parsed['token_transfers']
+    assert len(token_transfers) == 3
 
-    # Check first transfer (WSOL)
-    t1 = transfers[0]
+    # Check first token transfer (WSOL)
+    t1 = token_transfers[0]
     assert t1.mint == 'So11111111111111111111111111111111111111112'
     assert t1.amount == '128022176'
     assert t1.decimals == 9
     assert t1.transfer_type == 'transferChecked'
+
+    # Verify SOL transfer
+    sol_transfers = parsed['sol_transfers']
+    assert len(sol_transfers) == 1
+    s1 = sol_transfers[0]
+    assert s1.lamports == '128022176'
+
+    # Verify swap
+    swaps = parsed['swaps']
+    assert len(swaps) == 1
+    swap = swaps[0]
+    assert swap.dex_name == 'PumpSwap'
+    assert swap.pool is not None
 
     print("  ✓ TransactionParser works correctly")
 
@@ -66,23 +83,35 @@ def test_graph_builder():
     parser = TransactionParser()
     parsed = parser.parse_transaction(tx)
 
-    # Build graph
+    # Build graph without instructions (simple view)
     builder = TransactionGraphBuilder()
-    graph = builder.build_graph(parsed)
+    graph = builder.build_graph(parsed, include_instructions=False)
 
-    # Verify graph structure
-    assert graph.number_of_nodes() == 9
-    assert graph.number_of_edges() == 10
+    # Verify graph structure (simple view)
+    assert graph.number_of_nodes() == 11  # 3 wallets + 5 token accounts + 2 mints + 1 pool
+    assert graph.number_of_edges() == 12  # 3 transfers + 1 SOL transfer + 1 swap + 2 own + 5 has_mint
 
     # Check node types
     stats = builder.get_node_statistics(graph)
-    assert stats['node_types']['wallet'] == 2
+    assert stats['node_types']['wallet'] == 3
     assert stats['node_types']['token_account'] == 5
     assert stats['node_types']['mint'] == 2
+    assert stats['node_types']['pool'] == 1
+
+    # Build graph with instructions (detailed view)
+    graph_detailed = builder.build_graph(parsed, include_instructions=True)
+
+    # Verify detailed graph has more nodes
+    assert graph_detailed.number_of_nodes() > graph.number_of_nodes()
+    assert graph_detailed.number_of_edges() > graph.number_of_edges()
+
+    stats_detailed = builder.get_node_statistics(graph_detailed)
+    assert stats_detailed['node_types']['instruction'] == 13
+    assert stats_detailed['node_types']['program'] == 4
 
     # Check transfers
     transfer_summary = builder.get_transfer_summary(graph)
-    assert len(transfer_summary) == 3
+    assert len(transfer_summary) == 3  # Token transfers only
 
     print("  ✓ GraphBuilder works correctly")
 

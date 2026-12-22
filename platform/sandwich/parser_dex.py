@@ -1,0 +1,157 @@
+"""
+DEX-specific parser for identifying and parsing DEX swap operations
+"""
+from typing import Dict, Any, Optional, List
+from dataclasses import dataclass
+from abc import ABC, abstractmethod
+
+from sandwich.programs import PumpSwapProgram
+from log import setup_logger
+
+logger = setup_logger(__name__)
+
+
+@dataclass
+class SwapInfo:
+    """Parsed swap information from a DEX"""
+    dex_name: str
+    dex_program: str
+    pool: Optional[str]
+    user: Optional[str]
+    input_mint: Optional[str]
+    input_amount: Optional[str]
+    output_mint: Optional[str]
+    output_amount: Optional[str]
+    instruction_index: int
+    swap_type: Optional[str]  # 'buy', 'sell', 'swap', etc.
+
+    def __repr__(self):
+        return (f"SwapInfo(dex={self.dex_name}, type={self.swap_type}, "
+                f"pool={self.pool[:8] if self.pool else 'N/A'}...)")
+
+
+class DexAdapter(ABC):
+    """Base class for DEX-specific parsers"""
+
+    @abstractmethod
+    def supports(self, program_id: str) -> bool:
+        """Check if this adapter supports the given program"""
+        pass
+
+    @abstractmethod
+    def parse_instruction(
+        self,
+        instruction: Dict[str, Any],
+        instruction_index: int,
+        account_keys: List[str]
+    ) -> Optional[SwapInfo]:
+        """Parse a DEX instruction"""
+        pass
+
+
+class PumpSwapAdapter(DexAdapter):
+    """Adapter for PumpSwap DEX"""
+
+    PROGRAM_ID = PumpSwapProgram.ID
+
+    def __init__(self):
+        logger.info("Initialized PumpSwapAdapter")
+
+    def supports(self, program_id: str) -> bool:
+        return program_id == self.PROGRAM_ID
+
+    def parse_instruction(
+        self,
+        instruction: Dict[str, Any],
+        instruction_index: int,
+        account_keys: List[str]
+    ) -> Optional[SwapInfo]:
+        """
+        Parse PumpSwap instruction
+
+        Note: Currently only extracts basic info from account structure.
+        Full instruction decoding requires IDL parsing.
+        """
+        program_id = instruction.get('programId', '')
+        if program_id != self.PROGRAM_ID:
+            return None
+
+        # For now, just identify it's a PumpSwap instruction
+        # TODO: Decode instruction data to get swap type (buy/sell)
+        accounts = instruction.get('accounts', [])
+        data = instruction.get('data', '')
+
+        # Basic info from account structure (from design doc reference)
+        # Based on temp.json analysis:
+        # accounts[0] = pool authority (EzZ5197Upg6siYQKT9GzuATtqZXeyXV7rPKiAACEUXjt)
+        # accounts[1] = user (ApX2h3fi5KSuveQP2nkaNxefv9L4dPf2asE9DUwvZDx1)
+        pool = accounts[0] if len(accounts) > 0 else None
+        user = accounts[1] if len(accounts) > 1 else None
+
+        return SwapInfo(
+            dex_name='PumpSwap',
+            dex_program=self.PROGRAM_ID,
+            pool=pool,
+            user=user,
+            input_mint=None,  # Need instruction decoding
+            input_amount=None,
+            output_mint=None,
+            output_amount=None,
+            instruction_index=instruction_index,
+            swap_type=None  # Need instruction decoding
+        )
+
+
+class DexParser:
+    """Main DEX parser with adapter registry"""
+
+    def __init__(self):
+        self.adapters: List[DexAdapter] = []
+        self._register_default_adapters()
+        logger.info("Initialized DexParser")
+
+    def _register_default_adapters(self):
+        """Register built-in DEX adapters"""
+        self.register_adapter(PumpSwapAdapter())
+
+    def register_adapter(self, adapter: DexAdapter):
+        """Register a DEX adapter"""
+        self.adapters.append(adapter)
+        logger.info(f"Registered adapter: {adapter.__class__.__name__}")
+
+    def parse_instruction(
+        self,
+        instruction: Dict[str, Any],
+        instruction_index: int,
+        account_keys: List[str]
+    ) -> Optional[SwapInfo]:
+        """Parse a DEX instruction using registered adapters"""
+        program_id = instruction.get('programId', '')
+
+        for adapter in self.adapters:
+            if adapter.supports(program_id):
+                return adapter.parse_instruction(
+                    instruction, instruction_index, account_keys
+                )
+
+        return None
+
+    def parse_instructions(
+        self,
+        outer_instructions: List[Dict[str, Any]],
+        account_keys: List[str]
+    ) -> List[SwapInfo]:
+        """
+        Parse all instructions for DEX swaps
+
+        Note: Only parses outer instructions as DEX calls are typically top-level
+        """
+        swaps = []
+
+        for idx, instruction in enumerate(outer_instructions):
+            swap = self.parse_instruction(instruction, idx, account_keys)
+            if swap:
+                swaps.append(swap)
+
+        logger.info(f"Parsed {len(swaps)} DEX swaps")
+        return swaps

@@ -1,0 +1,238 @@
+"""
+Solana program constants and instruction types
+
+Centralized management of program IDs and instruction types
+to avoid hardcoding strings throughout the codebase.
+"""
+
+# ============================================================================
+# Built-in Programs (Solana native programs)
+# ============================================================================
+
+class SystemProgram:
+    """System Program - native Solana program for account management"""
+    ID = "11111111111111111111111111111111"
+
+    class Instructions:
+        CREATE_ACCOUNT = "createAccount"
+        ASSIGN = "assign"
+        TRANSFER = "transfer"
+        CREATE_ACCOUNT_WITH_SEED = "createAccountWithSeed"
+        ADVANCE_NONCE_ACCOUNT = "advanceNonceAccount"
+        WITHDRAW_NONCE_ACCOUNT = "withdrawNonceAccount"
+        INITIALIZE_NONCE_ACCOUNT = "initializeNonceAccount"
+        AUTHORIZE_NONCE_ACCOUNT = "authorizeNonceAccount"
+        ALLOCATE = "allocate"
+        ALLOCATE_WITH_SEED = "allocateWithSeed"
+        ASSIGN_WITH_SEED = "assignWithSeed"
+        TRANSFER_WITH_SEED = "transferWithSeed"
+
+
+class TokenProgram:
+    """SPL Token Program"""
+    ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+
+    class Instructions:
+        INITIALIZE_MINT = "initializeMint"
+        INITIALIZE_ACCOUNT = "initializeAccount"
+        INITIALIZE_MULTISIG = "initializeMultisig"
+        TRANSFER = "transfer"
+        APPROVE = "approve"
+        REVOKE = "revoke"
+        SET_AUTHORITY = "setAuthority"
+        MINT_TO = "mintTo"
+        BURN = "burn"
+        CLOSE_ACCOUNT = "closeAccount"
+        FREEZE_ACCOUNT = "freezeAccount"
+        THAW_ACCOUNT = "thawAccount"
+        TRANSFER_CHECKED = "transferChecked"
+        APPROVE_CHECKED = "approveChecked"
+        MINT_TO_CHECKED = "mintToChecked"
+        BURN_CHECKED = "burnChecked"
+        INITIALIZE_ACCOUNT2 = "initializeAccount2"
+        SYNC_NATIVE = "syncNative"
+        INITIALIZE_ACCOUNT3 = "initializeAccount3"
+        INITIALIZE_MULTISIG2 = "initializeMultisig2"
+        INITIALIZE_MINT2 = "initializeMint2"
+        GET_ACCOUNT_DATA_SIZE = "getAccountDataSize"
+        INITIALIZE_IMMUTABLE_OWNER = "initializeImmutableOwner"
+        AMOUNT_TO_UI_AMOUNT = "amountToUiAmount"
+        UI_AMOUNT_TO_AMOUNT = "uiAmountToAmount"
+
+
+class Token2022Program:
+    """Token-2022 Program (Token Extensions)"""
+    ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+
+    # Same instructions as TokenProgram
+    Instructions = TokenProgram.Instructions
+
+
+class AssociatedTokenProgram:
+    """Associated Token Account Program"""
+    ID = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+
+    class Instructions:
+        CREATE = "create"
+        CREATE_IDEMPOTENT = "createIdempotent"
+        RECOVER_NESTED = "recoverNested"
+
+
+class ComputeBudgetProgram:
+    """Compute Budget Program - for setting compute limits"""
+    ID = "ComputeBudget111111111111111111111111111111"
+
+    class Instructions:
+        REQUEST_UNITS = "requestUnits"  # Deprecated
+        REQUEST_HEAP_FRAME = "requestHeapFrame"
+        SET_COMPUTE_UNIT_LIMIT = "setComputeUnitLimit"
+        SET_COMPUTE_UNIT_PRICE = "setComputeUnitPrice"
+        SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT = "setLoadedAccountsDataSizeLimit"
+
+
+class MemoProgram:
+    """Memo Program - for adding memos to transactions"""
+    ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+    # Memo program has no structured instructions
+
+
+class AddressLookupTableProgram:
+    """Address Lookup Table Program"""
+    ID = "AddressLookupTab1e1111111111111111111111111"
+
+    class Instructions:
+        CREATE_LOOKUP_TABLE = "createLookupTable"
+        FREEZE_LOOKUP_TABLE = "freezeLookupTable"
+        EXTEND_LOOKUP_TABLE = "extendLookupTable"
+        DEACTIVATE_LOOKUP_TABLE = "deactivateLookupTable"
+        CLOSE_LOOKUP_TABLE = "closeLookupTable"
+
+
+# ============================================================================
+# DEX Programs (Third-party)
+# ============================================================================
+
+class PumpSwapProgram:
+    """PumpSwap DEX"""
+    ID = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
+
+    class Instructions:
+        # Note: These need to be decoded from raw instruction data
+        BUY = "buy"
+        SELL = "sell"
+
+
+class RaydiumProgram:
+    """Raydium AMM"""
+    ID = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
+
+    class Instructions:
+        SWAP = "swap"
+        DEPOSIT = "deposit"
+        WITHDRAW = "withdraw"
+
+
+class OrcaProgram:
+    """Orca Whirlpool"""
+    ID = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
+
+    class Instructions:
+        SWAP = "swap"
+
+
+# ============================================================================
+# Program Registry
+# ============================================================================
+
+BUILTIN_PROGRAMS = {
+    SystemProgram.ID: SystemProgram,
+    TokenProgram.ID: TokenProgram,
+    Token2022Program.ID: Token2022Program,
+    AssociatedTokenProgram.ID: AssociatedTokenProgram,
+    ComputeBudgetProgram.ID: ComputeBudgetProgram,
+    MemoProgram.ID: MemoProgram,
+    AddressLookupTableProgram.ID: AddressLookupTableProgram,
+}
+
+DEX_PROGRAMS = {
+    PumpSwapProgram.ID: PumpSwapProgram,
+    RaydiumProgram.ID: RaydiumProgram,
+    OrcaProgram.ID: OrcaProgram,
+}
+
+ALL_PROGRAMS = {**BUILTIN_PROGRAMS, **DEX_PROGRAMS}
+
+
+# ============================================================================
+# Instruction Filtering Rules
+# ============================================================================
+
+class InstructionFilter:
+    """
+    Rules for filtering out low-relevance instructions
+
+    These instructions are typically not relevant for MEV/sandwich detection:
+    - Compute budget settings (affects fees but not logic)
+    - Memo operations (no state changes)
+    - Some account management operations
+    """
+
+    # Instructions to skip entirely (never add to graph)
+    SKIP_INSTRUCTIONS = {
+        (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.SET_COMPUTE_UNIT_LIMIT),
+        (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.SET_COMPUTE_UNIT_PRICE),
+        (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.REQUEST_HEAP_FRAME),
+        (ComputeBudgetProgram.ID, ComputeBudgetProgram.Instructions.SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT),
+        (MemoProgram.ID, None),  # Skip all memo instructions
+    }
+
+    @staticmethod
+    def should_skip(program_id: str, instruction_type: str = None) -> bool:
+        """
+        Check if an instruction should be skipped
+
+        Args:
+            program_id: Program ID
+            instruction_type: Instruction type (None for unparsed)
+
+        Returns:
+            True if instruction should be skipped
+        """
+        # Check exact match
+        if (program_id, instruction_type) in InstructionFilter.SKIP_INSTRUCTIONS:
+            return True
+
+        # Check program-level skip (all instructions from this program)
+        if (program_id, None) in InstructionFilter.SKIP_INSTRUCTIONS:
+            return True
+
+        return False
+
+
+# ============================================================================
+# Helper Functions
+# ============================================================================
+
+def get_program_name(program_id: str) -> str:
+    """Get human-readable program name"""
+    if program_id in ALL_PROGRAMS:
+        return ALL_PROGRAMS[program_id].__name__.replace("Program", "")
+    return f"Unknown:{program_id[:8]}"
+
+
+def is_builtin_program(program_id: str) -> bool:
+    """Check if program is a Solana built-in"""
+    return program_id in BUILTIN_PROGRAMS
+
+
+def is_dex_program(program_id: str) -> bool:
+    """Check if program is a known DEX"""
+    return program_id in DEX_PROGRAMS
+
+
+def get_instruction_name(program_id: str, instruction_type: str) -> str:
+    """Get formatted instruction name"""
+    program_name = get_program_name(program_id)
+    if instruction_type:
+        return f"{program_name}::{instruction_type}"
+    return f"{program_name}::unknown"

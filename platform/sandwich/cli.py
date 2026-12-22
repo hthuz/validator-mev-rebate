@@ -26,7 +26,7 @@ def cmd_parse(args):
     parser = TransactionParser()
     parsed_txs = []
 
-    for tx in transactions[:args.limit]:
+    for tx in transactions:
         parsed = parser.parse_transaction(tx)
         if args.only_transfers and parsed['num_transfers'] == 0:
             continue
@@ -88,7 +88,7 @@ def cmd_visualize(args):
 
     # Build graph
     builder = TransactionGraphBuilder()
-    graph = builder.build_graph(parsed)
+    graph = builder.build_graph(parsed, include_instructions=args.instructions)
 
     # Visualize
     visualizer = GraphVisualizer()
@@ -143,7 +143,7 @@ Examples:
   %(prog)s stats block_346464000.parquet
 
   # Parse transactions
-  %(prog)s parse block_346464000.parquet --limit 100 --only-transfers
+  %(prog)s parse block_346464000.parquet --only-transfers
 
   # Visualize from JSON
   %(prog)s visualize --json ref/temp.json --output graph.png
@@ -160,7 +160,6 @@ Examples:
     # Parse command
     parse_parser = subparsers.add_parser('parse', help='Parse transactions from parquet')
     parse_parser.add_argument('parquet', help='Parquet file name')
-    parse_parser.add_argument('--limit', type=int, default=100, help='Max transactions to parse')
     parse_parser.add_argument('--only-transfers', action='store_true', help='Only output txs with transfers')
     parse_parser.add_argument('--output', '-o', help='Output JSONL file')
 
@@ -172,6 +171,9 @@ Examples:
     viz_parser.add_argument('--output', '-o', help='Output PNG file')
     viz_parser.add_argument('--layout', choices=['spring', 'circular', 'hierarchical'],
                            default='hierarchical', help='Graph layout algorithm')
+    viz_parser.add_argument('--instructions', action='store_true',
+                           help='Include instruction nodes (makes graph larger)')
+
 
     # Stats command
     stats_parser = subparsers.add_parser('stats', help='Show statistics about parquet file')
