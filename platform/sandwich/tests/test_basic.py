@@ -11,7 +11,6 @@ import json
 from sandwich.data_loader import TransactionDataLoader
 from sandwich.transaction_parser import TransactionParser
 from sandwich.parser_agnostic import TokenTransfer, SolTransfer
-from sandwich.parser_dex import SwapInfo
 from sandwich.graph_builder import TransactionGraphBuilder
 from sandwich.visualizer import GraphVisualizer
 
@@ -41,7 +40,7 @@ def test_transaction_parser():
     assert parsed['num_transfers'] == 4  # 3 token + 1 SOL
     assert parsed['num_token_transfers'] == 3
     assert parsed['num_sol_transfers'] == 1
-    assert parsed['num_swaps'] == 1
+    assert parsed['num_instructions'] > 0
     assert parsed['success'] is True
 
     # Verify token transfers
@@ -61,12 +60,12 @@ def test_transaction_parser():
     s1 = sol_transfers[0]
     assert s1.lamports == '128022176'
 
-    # Verify swap
-    swaps = parsed['swaps']
-    assert len(swaps) == 1
-    swap = swaps[0]
-    assert swap.dex_name == 'PumpSwap'
-    assert swap.pool is not None
+    # Verify DEX instruction is decoded with the IDL
+    sell_instructions = [
+        i for i in parsed['instructions'] if i.instruction_name == 'PumpSwap::sell'
+    ]
+    assert len(sell_instructions) == 1
+    assert sell_instructions[0].args['base_amount_in'] == 128022176
 
     print("  ✓ TransactionParser works correctly")
 

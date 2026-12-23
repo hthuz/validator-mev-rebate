@@ -5,7 +5,6 @@ from typing import List, Dict, Any, Set, Tuple
 import networkx as nx
 
 from sandwich.parser_agnostic import TokenTransfer, SolTransfer, AssociatedTokenAccountCreation
-from sandwich.parser_dex import SwapInfo
 from sandwich.parser_instructions import InstructionCall
 from log import setup_logger
 
@@ -20,7 +19,6 @@ class TransactionGraphBuilder:
     TOKEN_ACCOUNT = "token_account"
     PROGRAM = "program"
     MINT = "mint"
-    POOL = "pool"
     TRANSACTION = "transaction"
 
     # Edge types
@@ -29,7 +27,6 @@ class TransactionGraphBuilder:
     INVOKE = "invoke"           # Program invokes another program (CPI)
     OWN = "own"
     HAS_MINT = "has_mint"
-    SWAP = "swap"
     INITIATES = "initiates"     # Transaction initiates program call
 
     def __init__(self):
@@ -62,7 +59,6 @@ class TransactionGraphBuilder:
         G.graph['fee'] = parsed_tx['fee']
         G.graph['success'] = parsed_tx['success']
         G.graph['num_transfers'] = parsed_tx['num_transfers']
-        G.graph['num_swaps'] = parsed_tx.get('num_swaps', 0)
 
         # Build decimals lookup from token balances
         self.decimals_lookup = self._build_decimals_lookup(parsed_tx)
@@ -81,10 +77,6 @@ class TransactionGraphBuilder:
         # Add SOL transfers
         for transfer in parsed_tx.get('sol_transfers', []):
             self._add_sol_transfer_to_graph(G, transfer)
-
-        # Add swap information
-        # for swap in parsed_tx.get('swaps', []):
-        #     self._add_swap_to_graph(G, swap)
 
         # Add invocation tree (program call hierarchy)
         if include_instructions:
@@ -290,34 +282,6 @@ class TransactionGraphBuilder:
                   instruction_index=transfer.instruction_index,
                   is_inner=transfer.is_inner,
                   stack_height=transfer.stack_height)
-
-    def _add_swap_to_graph(self, G: nx.MultiDiGraph, swap: SwapInfo):
-        """Add DEX swap information to graph"""
-
-        # Add pool node if available (use address as ID)
-        if swap.pool:
-            if not G.has_node(swap.pool):
-                G.add_node(swap.pool,
-                          node_type=self.POOL,
-                          address=swap.pool,
-                          dex=swap.dex_name,
-                          label=f"Pool:{swap.pool[:8]}")
-
-        # Add user wallet node if available (use address as ID)
-        if swap.user:
-            if not G.has_node(swap.user):
-                G.add_node(swap.user,
-                          node_type=self.WALLET,
-                          address=swap.user,
-                          label=f"User:{swap.user[:8]}")
-
-            # Connect user to pool with swap edge
-            if swap.pool:
-                G.add_edge(swap.user, swap.pool,
-                          edge_type=self.SWAP,
-                          dex=swap.dex_name,
-                          swap_type=swap.swap_type,
-                          instruction_index=swap.instruction_index)
 
     def _build_invocation_tree(self, G: nx.MultiDiGraph, instructions: List[InstructionCall], tx_signature: str):
         """

@@ -98,7 +98,7 @@ class InstructionParser:
                 account_keys=account_keys
             )
 
-            print("call type, call args", call.instruction_type, call.args)
+            # print("call type, call args", call.instruction_type, call.args)
 
 
             if not call:

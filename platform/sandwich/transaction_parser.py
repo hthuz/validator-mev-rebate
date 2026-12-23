@@ -1,10 +1,9 @@
 """
-Transaction parser - orchestrates agnostic, DEX-specific, and instruction parsing
+Transaction parser - orchestrates agnostic and instruction parsing
 """
 from typing import Dict, Any, List
 
 from sandwich.parser_agnostic import AgnosticParser, TokenTransfer, SolTransfer
-from sandwich.parser_dex import DexParser, SwapInfo
 from sandwich.parser_instructions import InstructionParser, InstructionCall
 from log import setup_logger
 
@@ -15,13 +14,11 @@ class TransactionParser:
     """
     Main transaction parser that coordinates:
     1. DEX-agnostic parsing (Token Program, System Program, etc.)
-    2. DEX-specific parsing (PumpFun, PumpSwap, Raydium, etc.)
-    3. All instruction calls (complete execution trace)
+    2. All instruction calls (complete execution trace, IDL decoded)
     """
 
     def __init__(self):
         self.agnostic_parser = AgnosticParser()
-        self.dex_parser = DexParser()
         self.instruction_parser = InstructionParser()
         logger.info("Initialized TransactionParser")
 
@@ -39,7 +36,6 @@ class TransactionParser:
                 'account_keys': [str, ...],
                 'token_transfers': [TokenTransfer, ...],
                 'sol_transfers': [SolTransfer, ...],
-                'swaps': [SwapInfo, ...],
                 'instructions': [InstructionCall, ...],
                 'fee': int,
                 'success': bool
@@ -64,9 +60,6 @@ class TransactionParser:
         sol_transfers = agnostic_results['sol_transfers']
         ata_creations = agnostic_results['ata_creations']
 
-        # Parse with DEX-specific parser
-        swaps = self.dex_parser.parse_instructions(outer_instructions, account_keys)
-
         # Parse all instructions (complete execution trace)
         instructions = self.instruction_parser.parse_transaction(
             signature, outer_instructions, inner_instructions, account_keys
@@ -85,7 +78,6 @@ class TransactionParser:
             f"{len(token_transfers)} token transfers, "
             f"{len(sol_transfers)} SOL transfers, "
             f"{len(ata_creations)} ATA creations, "
-            f"{len(swaps)} DEX swaps, "
             f"{len(instructions)} instructions"
         )
 
@@ -96,7 +88,6 @@ class TransactionParser:
             'token_transfers': token_transfers,
             'sol_transfers': sol_transfers,
             'ata_creations': ata_creations,
-            'swaps': swaps,
             'instructions': instructions,
             'pre_token_balances': pre_token_balances,
             'post_token_balances': post_token_balances,
@@ -104,7 +95,6 @@ class TransactionParser:
             'num_token_transfers': len(token_transfers),
             'num_sol_transfers': len(sol_transfers),
             'num_ata_creations': len(ata_creations),
-            'num_swaps': len(swaps),
             'num_instructions': len(instructions),
             'fee': tx.get('meta', {}).get('fee', 0),
             'success': tx.get('meta', {}).get('err') is None

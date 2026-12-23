@@ -21,7 +21,6 @@ class GraphVisualizer:
         'wallet': '#FF6B6B',           # Light red
         'token_account': '#4ECDC4',    # Teal
         'mint': '#FFE66D',             # Yellow
-        'pool': '#9B59B6',             # Purple
         'program': '#95E1D3',          # Green
         'unknown': '#CCCCCC'           # Gray
     }
@@ -30,7 +29,6 @@ class GraphVisualizer:
     EDGE_COLORS = {
         'transfer': '#E74C3C',         # Red (token transfer)
         'sol_transfer': '#3498DB',     # Blue (SOL transfer)
-        'swap': '#9B59B6',             # Purple (DEX swap)
         'initiates': '#E67E22',        # Orange (tx initiates program)
         'invoke': '#F39C12',           # Light orange (program invokes program, CPI)
         'own': '#2ECC71',              # Green (ownership)

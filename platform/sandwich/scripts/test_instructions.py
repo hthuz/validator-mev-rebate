@@ -36,7 +36,7 @@ def main():
     print(f"{'='*70}")
     print(f"Token transfers: {parsed['num_token_transfers']}")
     print(f"SOL transfers: {parsed['num_sol_transfers']}")
-    print(f"DEX swaps: {parsed['num_swaps']}")
+    print(f"Instructions: {parsed['num_instructions']}")
     print(f"Total instructions: {parsed['num_instructions']}")
 
     # Instruction statistics
