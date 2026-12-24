@@ -22,9 +22,8 @@ logger = setup_logger(__name__)
 def convert_graphs(
     graph_dir: str,
     output_dir: str,
-    train_ratio: float = 0.7,
-    val_ratio: float = 0.15,
-    test_ratio: float = 0.15,
+    train_ratio: float = 0.8,
+    test_ratio: float = 0.2,
     random_seed: int = 42
 ):
     """
@@ -34,7 +33,6 @@ def convert_graphs(
         graph_dir: Directory containing NetworkX graph pickle files
         output_dir: Output directory for processed data
         train_ratio: Training set ratio
-        val_ratio: Validation set ratio
         test_ratio: Test set ratio
         random_seed: Random seed for dataset split
     """
@@ -122,11 +120,11 @@ def convert_graphs(
     logger.info(f"  With sandwich: {stats['with_sandwich']}")
     logger.info(f"  Without sandwich: {stats['without_sandwich']}")
 
-    # Split dataset
+    # Split dataset into train/test only
     logger.info("\nSplitting dataset...")
-    train_idx, val_idx, test_idx = split_indices(
+    train_idx, test_idx = split_indices(
         successful_indices,
-        train_ratio, val_ratio, test_ratio,
+        train_ratio, test_ratio,
         random_seed
     )
 
@@ -134,14 +132,10 @@ def convert_graphs(
     with open(output_dir / 'train_indices.txt', 'w') as f:
         f.write('\n'.join(map(str, train_idx)))
 
-    with open(output_dir / 'val_indices.txt', 'w') as f:
-        f.write('\n'.join(map(str, val_idx)))
-
     with open(output_dir / 'test_indices.txt', 'w') as f:
         f.write('\n'.join(map(str, test_idx)))
 
     logger.info(f"  Train: {len(train_idx)} ({len(train_idx)/len(successful_indices)*100:.1f}%)")
-    logger.info(f"  Val: {len(val_idx)} ({len(val_idx)/len(successful_indices)*100:.1f}%)")
     logger.info(f"  Test: {len(test_idx)} ({len(test_idx)/len(successful_indices)*100:.1f}%)")
 
     # Save stats
@@ -149,7 +143,7 @@ def convert_graphs(
         json.dump(stats, f, indent=2)
 
     # Print summary
-    print_summary(stats, train_idx, val_idx, test_idx)
+    print_summary(stats, train_idx, test_idx)
 
     return stats
 
@@ -157,11 +151,10 @@ def convert_graphs(
 def split_indices(
     indices: List[int],
     train_ratio: float,
-    val_ratio: float,
     test_ratio: float,
     random_seed: int
-) -> Tuple[List[int], List[int], List[int]]:
-    """Split indices into train/val/test"""
+) -> Tuple[List[int], List[int]]:
+    """Split indices into train/test"""
     import random
     random.seed(random_seed)
 
@@ -170,16 +163,14 @@ def split_indices(
 
     n = len(shuffled)
     train_size = int(n * train_ratio)
-    val_size = int(n * val_ratio)
 
     train_idx = shuffled[:train_size]
-    val_idx = shuffled[train_size:train_size + val_size]
-    test_idx = shuffled[train_size + val_size:]
+    test_idx = shuffled[train_size:]
 
-    return train_idx, val_idx, test_idx
+    return train_idx, test_idx
 
 
-def print_summary(stats, train_idx, val_idx, test_idx):
+def print_summary(stats, train_idx, test_idx):
     """Print dataset summary"""
     print("\n" + "="*70)
     print("DATASET STATISTICS")
@@ -192,7 +183,6 @@ def print_summary(stats, train_idx, val_idx, test_idx):
 
     print(f"\nSplit:")
     print(f"  Train: {len(train_idx)}")
-    print(f"  Val: {len(val_idx)}")
     print(f"  Test: {len(test_idx)}")
 
     print(f"\nNodes (total):")
@@ -222,10 +212,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Convert NetworkX graphs to PyG format')
     parser.add_argument('--graph-dir', required=True, help='Directory with NetworkX graphs')
     parser.add_argument('--output', default='output/pyg_dataset', help='Output directory')
-    parser.add_argument('--train-ratio', type=float, default=0.7)
-    parser.add_argument('--val-ratio', type=float, default=0.15)
-    parser.add_argument('--test-ratio', type=float, default=0.15)
-    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--train-ratio', type=float, default=0.8, help='Training set ratio (default: 0.8)')
+    parser.add_argument('--test-ratio', type=float, default=0.2, help='Test set ratio (default: 0.2)')
+    parser.add_argument('--seed', type=int, default=42, help='Random seed')
 
     args = parser.parse_args()
 
@@ -234,13 +223,13 @@ if __name__ == '__main__':
     logger.info("="*70)
     logger.info(f"Graph dir: {args.graph_dir}")
     logger.info(f"Output dir: {args.output}")
+    logger.info(f"Split: Train {args.train_ratio:.0%} / Test {args.test_ratio:.0%}")
     logger.info("="*70 + "\n")
 
     convert_graphs(
         args.graph_dir,
         args.output,
         args.train_ratio,
-        args.val_ratio,
         args.test_ratio,
         args.seed
     )

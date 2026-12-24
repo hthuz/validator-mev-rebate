@@ -49,8 +49,8 @@ uv run python sandwich/scripts/train_gnn_simple.py \
 
 **输出**:
 - 图数据: `output/graphs_100_with_instructions/` (29MB)
-- PyG数据集: `output/pyg_dataset/` (7.1MB)
-- 平衡数据集: `output/pyg_dataset_balanced/` (4.5MB)
+- PyG数据集: `output/pyg_dataset/` (7.1MB, Train 80% / Test 20%)
+- 平衡数据集: `output/pyg_dataset_balanced/` (4.5MB, 负样本下采样)
 - 训练模型: `output/gnn_models_simple/best_model.pt` (750KB)
 
 ---

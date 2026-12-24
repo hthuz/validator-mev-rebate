@@ -20,9 +20,15 @@ import argparse
 
 
 def load_split_indices(dataset_dir):
-    """Load train/val/test split indices."""
-    with open(Path(dataset_dir) / 'processed' / 'split.json') as f:
-        return json.load(f)
+    """Load train/test split indices."""
+    dataset_dir = Path(dataset_dir)
+    split = {}
+
+    for split_name in ['train', 'test']:
+        with open(dataset_dir / f'{split_name}_indices.txt') as f:
+            split[split_name] = [int(line.strip()) for line in f if line.strip()]
+
+    return split
 
 
 def load_graph_labels(dataset_dir, indices):
@@ -104,14 +110,13 @@ def create_balanced_dataset(dataset_dir, output_dir, ratio=2.0, seed=42):
 
     print("Original split:")
     print(f"  Train: {len(split['train'])}")
-    print(f"  Val: {len(split['val'])}")
     print(f"  Test: {len(split['test'])}")
     print()
 
     # Load labels for each split
     new_split = {}
 
-    for split_name in ['train', 'val', 'test']:
+    for split_name in ['train', 'test']:
         indices = split[split_name]
         labels = load_graph_labels(dataset_dir, indices)
 
@@ -142,7 +147,7 @@ def create_balanced_dataset(dataset_dir, output_dir, ratio=2.0, seed=42):
     output_processed.mkdir(parents=True, exist_ok=True)
 
     # Copy all data files referenced in new split
-    all_indices = set(new_split['train'] + new_split['val'] + new_split['test'])
+    all_indices = set(new_split['train'] + new_split['test'])
     for idx in all_indices:
         src = dataset_dir / 'processed' / f'data_{idx}.pt'
         dst = output_processed / f'data_{idx}.pt'
@@ -157,7 +162,6 @@ def create_balanced_dataset(dataset_dir, output_dir, ratio=2.0, seed=42):
     print()
     print("New split summary:")
     print(f"  Train: {len(new_split['train'])} samples")
-    print(f"  Val: {len(new_split['val'])} samples")
     print(f"  Test: {len(new_split['test'])} samples")
     print(f"  Total: {len(all_indices)} samples")
 
