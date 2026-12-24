@@ -1,8 +1,30 @@
 """
 Simplified training script: Train + Test only (no validation set).
 
+Supports multiple model architectures via --model_type:
+- graphsage: GraphSAGE (default, mean aggregation)
+- gcn: Graph Convolutional Network
+- gat: Graph Attention Network
+- gin: Graph Isomorphism Network
+- mlp: Multi-Layer Perceptron (baseline, no graph structure)
+
 Usage:
+    # GraphSAGE (default)
     uv run python sandwich/scripts/train_gnn_simple.py \
+        --dataset_dir output/pyg_dataset_balanced \
+        --use_focal_loss \
+        --epochs 30
+
+    # Compare with GCN
+    uv run python sandwich/scripts/train_gnn_simple.py \
+        --model_type gcn \
+        --dataset_dir output/pyg_dataset_balanced \
+        --use_focal_loss \
+        --epochs 30
+
+    # MLP baseline (no graph)
+    uv run python sandwich/scripts/train_gnn_simple.py \
+        --model_type mlp \
         --dataset_dir output/pyg_dataset_balanced \
         --use_focal_loss \
         --epochs 30
@@ -21,7 +43,8 @@ from torch_geometric.data import Batch
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from sandwich.hetero_gnn import HeteroGNN, compute_metrics
+from sandwich.models import create_model
+from sandwich.hetero_gnn import compute_metrics, MultiTaskLoss
 from sandwich.focal_loss import MultiTaskFocalLoss
 
 
@@ -169,7 +192,10 @@ def evaluate(model, loader, criterion, device):
 
 def main():
     parser = argparse.ArgumentParser(description='Train HeteroGNN (Train+Test only)')
-    parser.add_argument('--dataset_dir', type=str, default='output/pyg_dataset_balanced')
+    parser.add_argument('--model_type', type=str, default='graphsage',
+                       choices=['graphsage', 'gcn', 'gat', 'gin', 'mlp'],
+                       help='Model architecture (graphsage/gcn/gat/gin/mlp)')
+    parser.add_argument('--dataset_dir', type=str, default='output/pyg_dataset')
     parser.add_argument('--epochs', type=int, default=30)
     parser.add_argument('--batch_size', type=int, default=8)
     parser.add_argument('--hidden_dim', type=int, default=64)
@@ -181,6 +207,11 @@ def main():
     parser.add_argument('--node_weight', type=float, default=1.0)
     parser.add_argument('--use_focal_loss', action='store_true')
     parser.add_argument('--focal_gamma', type=float, default=2.0)
+    parser.add_argument('--pooling', type=str, default='mean',
+                       choices=['mean', 'max', 'sum'],
+                       help='Graph pooling method')
+    parser.add_argument('--gat_heads', type=int, default=4,
+                       help='Number of attention heads for GAT')
     parser.add_argument('--output_dir', type=str, default='output/gnn_models_simple')
     parser.add_argument('--device', type=str, default='cpu')
 
@@ -190,7 +221,9 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
 
     device = torch.device(args.device)
+    print(f"Model Type: {args.model_type.upper()}")
     print(f"Device: {device}")
+    print(f"Pooling: {args.pooling}")
     print(f"Focal Loss: {'Enabled' if args.use_focal_loss else 'Disabled'} (γ={args.focal_gamma})" if args.use_focal_loss else "Focal Loss: Disabled")
     print()
 
@@ -253,13 +286,16 @@ def main():
 
     # Model
     print(f"\nInitializing model...")
-    model = HeteroGNN(
+    model = create_model(
+        model_type=args.model_type,
         node_types=node_types,
         edge_types=edge_types,
         node_feature_dims=node_feature_dims,
         hidden_dim=args.hidden_dim,
         num_layers=args.num_layers,
-        dropout=args.dropout
+        dropout=args.dropout,
+        pooling=args.pooling,
+        heads=args.gat_heads  # Only used by GAT
     ).to(device)
 
     num_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -275,7 +311,6 @@ def main():
             gamma=args.focal_gamma
         )
     else:
-        from sandwich.hetero_gnn import MultiTaskLoss
         criterion = MultiTaskLoss(
             graph_weight=args.graph_weight,
             node_weight=args.node_weight,
@@ -328,6 +363,7 @@ def main():
             best_epoch = epoch
             torch.save({
                 'epoch': epoch,
+                'model_type': args.model_type,
                 'model_state_dict': model.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'train_metrics': train_metrics,
