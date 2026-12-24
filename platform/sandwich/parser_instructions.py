@@ -159,8 +159,10 @@ class InstructionParser:
         if not program_id:
             return None
 
-        # Try to get parsed info
+        # Try to get parsed info (some programs return a plain string here)
         parsed = instruction.get('parsed', {})
+        if not isinstance(parsed, dict):
+            parsed = {}
         data = instruction.get('data')
         instruction_type = None
         is_parsed = False
@@ -228,10 +230,12 @@ class InstructionParser:
         """
         # Try parsed format first
         parsed = instruction.get('parsed', {})
-        if parsed:
+        if isinstance(parsed, dict) and parsed:
             # Accounts are embedded in info dict for parsed instructions
             # We'll try to extract them, but this is format-dependent
             info = parsed.get('info', {})
+            if not isinstance(info, dict):
+                info = {}
             # Collect all values that look like pubkeys (44 chars, base58)
             accounts = []
             for value in info.values():

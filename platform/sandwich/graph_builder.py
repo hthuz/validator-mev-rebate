@@ -44,10 +44,6 @@ class TransactionGraphBuilder:
             NetworkX MultiDiGraph representing the transaction
         """
 
-
-        # logger.info("parsed_tx, ", parsed_tx)
-        print("parsed_tx, ", parsed_tx)
-
         signature = parsed_tx['signature']
         logger.info(f"Building graph for transaction: {signature}")
 

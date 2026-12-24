@@ -78,6 +78,16 @@ class AssociatedTokenProgram:
         RECOVER_NESTED = "recoverNested"
 
 
+class VoteProgram:
+    """Vote Program - validator vote transactions"""
+    ID = "Vote111111111111111111111111111111111111111"
+
+
+class NativeMint:
+    """Native SOL mint (wrapped SOL)"""
+    WSOL = "So11111111111111111111111111111111111111112"
+
+
 class ComputeBudgetProgram:
     """Compute Budget Program - for setting compute limits"""
     ID = "ComputeBudget111111111111111111111111111111"
