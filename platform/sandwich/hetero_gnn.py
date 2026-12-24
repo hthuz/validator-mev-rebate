@@ -231,12 +231,38 @@ def compute_metrics(graph_logits, node_logits, graph_labels, node_labels):
     metrics['graph_f1'] = f1
 
     # Node-level metrics (only on labeled nodes)
+    metrics.update({
+        'node_acc': 0.0,
+        'node_precision': 0.0,
+        'node_recall': 0.0,
+        'node_f1': 0.0
+    })
     mask = node_labels != -1
     if mask.sum() > 0:
         node_preds = node_logits[mask].argmax(dim=1)
-        node_acc = (node_preds == node_labels[mask]).float().mean().item()
-        metrics['node_acc'] = node_acc
-    else:
-        metrics['node_acc'] = 0.0
+        labeled_node_labels = node_labels[mask]
+        metrics['node_acc'] = (node_preds == labeled_node_labels).float().mean().item()
+
+        num_classes = node_logits.shape[1]
+        precisions = []
+        recalls = []
+        f1_scores = []
+
+        for class_id in range(num_classes):
+            tp = ((node_preds == class_id) & (labeled_node_labels == class_id)).sum().item()
+            fp = ((node_preds == class_id) & (labeled_node_labels != class_id)).sum().item()
+            fn = ((node_preds != class_id) & (labeled_node_labels == class_id)).sum().item()
+
+            precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+            recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+            f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+
+            precisions.append(precision)
+            recalls.append(recall)
+            f1_scores.append(f1)
+
+        metrics['node_precision'] = sum(precisions) / num_classes
+        metrics['node_recall'] = sum(recalls) / num_classes
+        metrics['node_f1'] = sum(f1_scores) / num_classes
 
     return metrics

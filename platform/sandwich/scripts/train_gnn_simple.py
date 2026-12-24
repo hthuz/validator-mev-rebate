@@ -303,11 +303,17 @@ def main():
         epoch_time = time.time() - start_time
 
         print(f"Epoch {epoch:02d}/{args.epochs} ({epoch_time:.1f}s)")
-        print(f"  Loss: {train_loss:.4f} (G: {train_graph_loss:.4f}, N: {train_node_loss:.4f})")
-        print(f"  Acc={train_metrics['graph_acc']:.3f}, "
-              f"P={train_metrics['graph_precision']:.3f}, "
-              f"R={train_metrics['graph_recall']:.3f}, "
-              f"F1={train_metrics['graph_f1']:.3f}")
+        print(f"  Loss: Total={train_loss:.4f}, Graph={train_graph_loss:.4f}, Node={train_node_loss:.4f}")
+        print("  Graph-level (sandwich detection):")
+        print(f"    Accuracy:  {train_metrics['graph_acc']:.3f}")
+        print(f"    Precision: {train_metrics['graph_precision']:.3f}")
+        print(f"    Recall:    {train_metrics['graph_recall']:.3f}")
+        print(f"    F1 Score:  {train_metrics['graph_f1']:.3f}")
+        print("  Node-level (transaction classification):")
+        print(f"    Accuracy:        {train_metrics['node_acc']:.3f}")
+        print(f"    Macro Precision: {train_metrics['node_precision']:.3f}")
+        print(f"    Macro Recall:    {train_metrics['node_recall']:.3f}")
+        print(f"    Macro F1 Score:  {train_metrics['node_f1']:.3f}")
 
         history.append({
             'epoch': epoch,
@@ -327,10 +333,10 @@ def main():
                 'train_metrics': train_metrics,
                 'args': vars(args)
             }, output_dir / 'best_model.pt')
-            print(f"  → Best model saved (F1={best_train_f1:.3f})")
+            print(f"  → Best model saved (Train Graph F1={best_train_f1:.3f})")
 
     print("=" * 80)
-    print(f"Training complete! Best epoch: {best_epoch} (Train F1={best_train_f1:.3f})")
+    print(f"Training complete! Best epoch: {best_epoch} (Train Graph F1={best_train_f1:.3f})")
 
     # Save history
     with open(output_dir / 'history.json', 'w') as f:
@@ -345,12 +351,18 @@ def main():
         model, test_loader, criterion, device
     )
 
-    print(f"Test Loss: {test_loss:.4f} (G: {test_graph_loss:.4f}, N: {test_node_loss:.4f})")
-    print(f"Test Results:")
-    print(f"  Accuracy:  {test_metrics['graph_acc']:.3f}")
-    print(f"  Precision: {test_metrics['graph_precision']:.3f}")
-    print(f"  Recall:    {test_metrics['graph_recall']:.3f}")
-    print(f"  F1 Score:  {test_metrics['graph_f1']:.3f}")
+    print(f"Test Loss: Total={test_loss:.4f}, Graph={test_graph_loss:.4f}, Node={test_node_loss:.4f}")
+    print("Test Results:")
+    print("  Graph-level (sandwich detection):")
+    print(f"    Accuracy:  {test_metrics['graph_acc']:.3f}")
+    print(f"    Precision: {test_metrics['graph_precision']:.3f}")
+    print(f"    Recall:    {test_metrics['graph_recall']:.3f}")
+    print(f"    F1 Score:  {test_metrics['graph_f1']:.3f}")
+    print("  Node-level (transaction classification):")
+    print(f"    Accuracy:        {test_metrics['node_acc']:.3f}")
+    print(f"    Macro Precision: {test_metrics['node_precision']:.3f}")
+    print(f"    Macro Recall:    {test_metrics['node_recall']:.3f}")
+    print(f"    Macro F1 Score:  {test_metrics['node_f1']:.3f}")
 
     with open(output_dir / 'test_results.json', 'w') as f:
         json.dump(test_metrics, f, indent=2)
