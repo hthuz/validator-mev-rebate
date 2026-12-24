@@ -153,14 +153,24 @@ class SlotGraphBuilder:
 
                 # Merge edges (accumulate with transaction_id)
                 for u, v, key, attrs in tx_graph.edges(keys=True, data=True):
+                    edge_type = attrs.get('edge_type')
+
                     # Add transaction_id to edge attributes
                     edge_attrs = {**attrs, 'transaction_id': tx_signature}
 
-                    # Add edge (MultiDiGraph allows multiple edges between same nodes)
-                    G.add_edge(u, v, **edge_attrs)
+                    # Decide whether to deduplicate based on edge type
+                    if edge_type in ['own', 'has_mint']:
+                        # Static relationships: deduplicate (only keep one edge per pair)
+                        # Check if edge already exists
+                        if not G.has_edge(u, v):
+                            G.add_edge(u, v, **edge_attrs)
+                        # else: skip, edge already exists
+                    else:
+                        # Dynamic relationships (transfer, sol_transfer, invoke, initiates):
+                        # Keep all edges with transaction_id
+                        G.add_edge(u, v, **edge_attrs)
 
                     # Update transfer statistics
-                    edge_type = attrs.get('edge_type')
                     if edge_type in ['transfer', 'sol_transfer']:
                         if u in node_stats:
                             node_stats[u]['transfers_out'] += 1

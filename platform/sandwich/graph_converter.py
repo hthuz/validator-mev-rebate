@@ -12,16 +12,7 @@ import torch
 import networkx as nx
 import numpy as np
 
-# 延迟导入torch_geometric，避免初始化时的兼容性问题
-try:
-    from torch_geometric.data import HeteroData
-except AttributeError:
-    # torch.jit兼容性问题的临时解决方案
-    import torch.jit
-    if not hasattr(torch.jit, 'script'):
-        # 添加一个临时的script属性
-        torch.jit.script = lambda x: x
-    from torch_geometric.data import HeteroData
+from torch_geometric.data import HeteroData
 
 from log import setup_logger
 

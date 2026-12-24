@@ -152,6 +152,69 @@ Add to `.env`:
 SANDWICH_BLOCK_PATH=/path/to/data
 ```
 
+## PyTorch Geometric Conversion (Phase 3 - ✅ Completed)
+
+### Overview
+
+Converted NetworkX graphs to PyTorch Geometric HeteroData format for GNN training. Implemented comprehensive node and edge feature extraction.
+
+### Dataset Statistics
+
+```
+Converted graphs: 95/99 (96%)
+Slots with sandwich: 15 (15.8%)
+
+Total nodes: 99,613
+  - transaction: 14,920 (8-dim features)
+  - wallet: 31,390 (6-dim features)
+  - token_account: 43,887 (4-dim features)
+  - program: 3,526 (5-dim features)
+  - mint: 5,890 (3-dim features)
+
+Total edges: 204,708 (10 edge types)
+  - transfer edges have 4-dim features
+  - sol_transfer edges have 3-dim features
+  - invoke edges have 2-dim features
+
+Dataset size: 7.1MB
+Split: Train(66) / Val(14) / Test(15)
+```
+
+### Quick Start
+
+```python
+import torch
+
+# Load a PyG graph
+data = torch.load('output/pyg_dataset/processed/data_0.pt')
+
+print(f'Nodes: {data.num_nodes}, Edges: {data.num_edges}')
+print(f'Node types: {data.node_types}')
+print(f'Graph label: {data.y.item()}')  # 0=no sandwich, 1=has sandwich
+
+# Access node features
+tx_features = data['transaction'].x  # shape: [num_tx, 8]
+tx_labels = data['transaction'].y    # shape: [num_tx], 0=normal, 1=frontrun, 2=victim, 3=backrun
+
+# Access edges
+edge_index = data['token_account', 'transfer', 'token_account'].edge_index
+edge_attr = data['token_account', 'transfer', 'token_account'].edge_attr
+```
+
+### Command Line
+
+```bash
+# Convert NetworkX graphs to PyG format
+uv run python sandwich/scripts/convert_to_pyg_simple.py \
+    --graph-dir output/graphs_100_with_instructions \
+    --output output/pyg_dataset
+```
+
+### Documentation
+
+- Full guide: `docx/phase3_complete.md`
+- Converter code: `graph_converter.py`
+
 ## Batch Processing & Label Integration (Phase 2 - ✅ Completed)
 
 ### Overview
@@ -315,12 +378,14 @@ Token Transfers:
 - [x] Graph-level labels (contains sandwich or not)
 - [x] Generate 100-slot dataset (99 slots, 108 sandwich txs)
 
-### 📋 Phase 3: PyTorch Geometric Conversion
-- [ ] NetworkX → PyG HeteroData conversion
-- [ ] Node feature extraction (transaction, wallet, program, etc.)
-- [ ] Edge feature extraction (transfer amounts, instruction types)
-- [ ] Save dataset as `.pt` files
-- [ ] Data loader for GNN training
+### ✅ Phase 3: PyTorch Geometric Conversion (Completed)
+- [x] NetworkX → PyG HeteroData conversion
+- [x] Node feature extraction (5 node types, different dimensions)
+- [x] Edge feature extraction (transfer/sol_transfer/invoke)
+- [x] Edge deduplication logic (own/has_mint deduplicated)
+- [x] Label conversion (node-level and graph-level)
+- [x] Dataset generation (95 graphs, 7.1MB)
+- [x] Train/val/test split (66/14/15)
 
 ### 📋 Phase 4: GNN Model Implementation
 - [ ] Heterogeneous GNN architecture design
