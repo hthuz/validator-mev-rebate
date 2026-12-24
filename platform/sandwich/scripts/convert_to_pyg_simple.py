@@ -129,11 +129,8 @@ def convert_graphs(
     )
 
     # Save split indices
-    with open(output_dir / 'train_indices.txt', 'w') as f:
-        f.write('\n'.join(map(str, train_idx)))
-
-    with open(output_dir / 'test_indices.txt', 'w') as f:
-        f.write('\n'.join(map(str, test_idx)))
+    with open(processed_dir / 'split.json', 'w') as f:
+        json.dump({'train': train_idx, 'test': test_idx}, f, indent=2)
 
     logger.info(f"  Train: {len(train_idx)} ({len(train_idx)/len(successful_indices)*100:.1f}%)")
     logger.info(f"  Test: {len(test_idx)} ({len(test_idx)/len(successful_indices)*100:.1f}%)")

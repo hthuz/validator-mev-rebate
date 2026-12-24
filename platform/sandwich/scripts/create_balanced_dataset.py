@@ -21,14 +21,8 @@ import argparse
 
 def load_split_indices(dataset_dir):
     """Load train/test split indices."""
-    dataset_dir = Path(dataset_dir)
-    split = {}
-
-    for split_name in ['train', 'test']:
-        with open(dataset_dir / f'{split_name}_indices.txt') as f:
-            split[split_name] = [int(line.strip()) for line in f if line.strip()]
-
-    return split
+    with open(Path(dataset_dir) / 'processed' / 'split.json') as f:
+        return json.load(f)
 
 
 def load_graph_labels(dataset_dir, indices):
