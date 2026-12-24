@@ -175,13 +175,16 @@ class GraphConverter:
         """
         Extract features for nodes of a specific type
 
-        Feature dimensions by node type:
+        Feature dimensions by node type (no label-derived fields allowed):
         - transaction: [fee_norm, num_transfers, num_instructions, position_norm,
-                        success, is_sandwich, role_frontrun, role_victim, role_backrun]
-        - wallet: [num_tx, transfers_in, transfers_out, in_degree, out_degree, is_frequent]
-        - token_account: [num_tx, transfers_in, transfers_out, in_degree]
-        - program: [is_dex, is_builtin, invoke_count, one_hot_1, one_hot_2]
-        - mint: [num_tx, num_holders, total_volume_norm]
+                        success, num_initiated_programs]
+        - wallet: [num_transactions, transfers_in, transfers_out, in_degree, out_degree,
+                   sol_in_volume, sol_out_volume, token_in_volume, token_out_volume,
+                   num_token_accounts_owned]
+        - token_account: [num_transactions, transfers_in, transfers_out, in_degree,
+                          out_degree, token_in_volume, token_out_volume, num_owner_wallets]
+        - program: [is_dex, is_builtin, invoke_count, cpi_out_count, num_transactions]
+        - mint: [num_transactions, num_holders, num_holder_wallets]
         """
         features = []
 
@@ -205,110 +208,133 @@ class GraphConverter:
 
         return np.array(features, dtype=np.float32)
 
+    @staticmethod
+    def _log_norm(value, scale: float = 1.0, cap: Optional[float] = None) -> float:
+        """log1p-based normalization so large counts/volumes stay in a small range."""
+        x = np.log1p(max(float(value or 0), 0.0)) / scale
+        if cap is not None:
+            x = min(x, cap)
+        return float(x)
+
+    @staticmethod
+    def _edge_amount_stats(G: nx.MultiDiGraph, node) -> Dict[str, float]:
+        """
+        Aggregate incident edge amounts/counts for a node.
+
+        Only walks this node's own edges, so the cost is O(degree) per node.
+        """
+        stats = {
+            'sol_in': 0.0, 'sol_out': 0.0,
+            'token_in': 0.0, 'token_out': 0.0,
+            'own_in': 0, 'own_out': 0,
+            'has_mint_in': 0, 'has_mint_out': 0,
+            'invoke_in': 0, 'invoke_out': 0,
+            'initiates_out': 0,
+        }
+
+        for _, _, attrs in G.in_edges(node, data=True):
+            et = attrs.get('edge_type')
+            if et == 'sol_transfer':
+                stats['sol_in'] += float(attrs.get('amount') or 0)
+            elif et == 'transfer':
+                stats['token_in'] += float(attrs.get('amount') or 0)
+            elif et == 'own':
+                stats['own_in'] += 1
+            elif et == 'has_mint':
+                stats['has_mint_in'] += 1
+            elif et == 'invoke':
+                stats['invoke_in'] += 1
+
+        for _, _, attrs in G.out_edges(node, data=True):
+            et = attrs.get('edge_type')
+            if et == 'sol_transfer':
+                stats['sol_out'] += float(attrs.get('amount') or 0)
+            elif et == 'transfer':
+                stats['token_out'] += float(attrs.get('amount') or 0)
+            elif et == 'own':
+                stats['own_out'] += 1
+            elif et == 'has_mint':
+                stats['has_mint_out'] += 1
+            elif et == 'invoke':
+                stats['invoke_out'] += 1
+            elif et == 'initiates':
+                stats['initiates_out'] += 1
+
+        return stats
+
     def _extract_transaction_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
-        """Extract features for transaction nodes (9 dims)"""
-        # Normalize fee (log scale)
-        fee = data.get('fee', 0)
-        fee_norm = np.log1p(fee) / 15.0  # Roughly normalize to [0, 1]
+        """Structural features for a transaction node (6 dims, label-free)."""
+        position = data.get('position_in_slot', 0) or 0
+        position_norm = min(position / 2000.0, 1.0)
 
-        # Number of transfers
-        num_transfers = data.get('num_transfers', 0)
-
-        # Position in slot (normalized)
-        position = data.get('position_in_slot', 0)
-        position_norm = min(position / 2000.0, 1.0)  # Assume max 2000 txs per slot
-
-        # Success flag
-        success = 1.0 if data.get('success', True) else 0.0
-
-        # Sandwich labels
-        is_sandwich = 1.0 if data.get('is_sandwich', False) else 0.0
-        role = data.get('sandwich_role', '')
-        role_frontrun = 1.0 if role == 'frontrun' else 0.0
-        role_victim = 1.0 if role == 'victim' else 0.0
-        role_backrun = 1.0 if role == 'backrun' else 0.0
+        stats = self._edge_amount_stats(G, node)
 
         return [
-            fee_norm,
-            float(num_transfers),
+            self._log_norm(data.get('fee', 0), scale=15.0, cap=1.0),
+            self._log_norm(data.get('num_transfers', 0), scale=5.0, cap=1.0),
+            self._log_norm(data.get('num_instructions', 0), scale=5.0, cap=1.0),
             position_norm,
-            success,
-            is_sandwich,
-            role_frontrun,
-            role_victim,
-            role_backrun
+            1.0 if data.get('success', True) else 0.0,
+            self._log_norm(stats['initiates_out'], scale=3.0, cap=1.0),
         ]
 
     def _extract_wallet_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
-        """Extract features for wallet nodes (6 dims)"""
-        num_tx = data.get('num_transactions', 0)
-        transfers_in = data.get('transfers_in', 0)
-        transfers_out = data.get('transfers_out', 0)
-
-        # Degree
-        in_degree = G.in_degree(node)
-        out_degree = G.out_degree(node)
-
-        # Is frequent (heuristic: >5 transactions)
-        is_frequent = 1.0 if num_tx > 5 else 0.0
+        """Structural features for a wallet node (10 dims)."""
+        stats = self._edge_amount_stats(G, node)
 
         return [
-            float(num_tx),
-            float(transfers_in),
-            float(transfers_out),
-            float(in_degree),
-            float(out_degree),
-            is_frequent
+            self._log_norm(data.get('num_transactions', 0), scale=3.0),
+            self._log_norm(data.get('transfers_in', 0), scale=3.0),
+            self._log_norm(data.get('transfers_out', 0), scale=3.0),
+            self._log_norm(G.in_degree(node), scale=3.0),
+            self._log_norm(G.out_degree(node), scale=3.0),
+            self._log_norm(stats['sol_in'], scale=15.0, cap=1.0),
+            self._log_norm(stats['sol_out'], scale=15.0, cap=1.0),
+            self._log_norm(stats['token_in'], scale=30.0, cap=1.0),
+            self._log_norm(stats['token_out'], scale=30.0, cap=1.0),
+            self._log_norm(stats['own_out'], scale=3.0),
         ]
 
     def _extract_token_account_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
-        """Extract features for token_account nodes (4 dims)"""
-        num_tx = data.get('num_transactions', 0)
-        transfers_in = data.get('transfers_in', 0)
-        transfers_out = data.get('transfers_out', 0)
-        in_degree = G.in_degree(node)
+        """Structural features for a token account node (8 dims)."""
+        stats = self._edge_amount_stats(G, node)
 
         return [
-            float(num_tx),
-            float(transfers_in),
-            float(transfers_out),
-            float(in_degree)
+            self._log_norm(data.get('num_transactions', 0), scale=3.0),
+            self._log_norm(data.get('transfers_in', 0), scale=3.0),
+            self._log_norm(data.get('transfers_out', 0), scale=3.0),
+            self._log_norm(G.in_degree(node), scale=3.0),
+            self._log_norm(G.out_degree(node), scale=3.0),
+            self._log_norm(stats['token_in'], scale=30.0, cap=1.0),
+            self._log_norm(stats['token_out'], scale=30.0, cap=1.0),
+            self._log_norm(stats['own_in'], scale=3.0),
         ]
 
     def _extract_program_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
-        """Extract features for program nodes (5 dims)"""
-        is_dex = 1.0 if data.get('is_dex', False) else 0.0
-        is_builtin = 1.0 if data.get('is_builtin', False) else 0.0
-
-        # Count invocations
-        invoke_count = G.in_degree(node)  # Number of times invoked
-
-        # Simple one-hot (can be expanded)
-        one_hot_1 = 1.0 if is_dex else 0.0
-        one_hot_2 = 1.0 if is_builtin else 0.0
+        """Structural features for a program node (5 dims)."""
+        stats = self._edge_amount_stats(G, node)
 
         return [
-            is_dex,
-            is_builtin,
-            float(invoke_count),
-            one_hot_1,
-            one_hot_2
+            1.0 if data.get('is_dex', False) else 0.0,
+            1.0 if data.get('is_builtin', False) else 0.0,
+            self._log_norm(G.in_degree(node), scale=3.0),
+            self._log_norm(stats['invoke_out'], scale=3.0),
+            self._log_norm(data.get('num_transactions', 0), scale=3.0),
         ]
 
     def _extract_mint_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
-        """Extract features for mint nodes (3 dims)"""
-        num_tx = data.get('num_transactions', 0)
-
-        # Count holders (token accounts pointing to this mint)
-        num_holders = G.in_degree(node)
-
-        # Total volume (placeholder - would need to aggregate transfer amounts)
-        total_volume_norm = 0.0
+        """Structural features for a mint node (3 dims)."""
+        # Distinct wallets owning token accounts that hold this mint
+        holder_wallets = set()
+        for ta in G.predecessors(node):
+            for wallet in G.predecessors(ta):
+                if G.nodes[wallet].get('node_type') == 'wallet':
+                    holder_wallets.add(wallet)
 
         return [
-            float(num_tx),
-            float(num_holders),
-            total_volume_norm
+            self._log_norm(data.get('num_transactions', 0), scale=3.0),
+            self._log_norm(G.in_degree(node), scale=3.0),
+            self._log_norm(len(holder_wallets), scale=3.0),
         ]
 
     def _extract_node_labels(self, G: nx.MultiDiGraph, nodes: List) -> List[int]:
@@ -401,6 +427,7 @@ class GraphConverter:
                 log_amount = np.log1p(float(amount)) / 30.0  # Normalize
 
                 decimals = attrs.get('decimals', 9)
+                decimals = 9 if decimals is None else decimals
                 is_inner = 1.0 if attrs.get('is_inner', False) else 0.0
                 stack_height = attrs.get('stack_height', 1)
                 stack_height = float(stack_height) if stack_height is not None else 1.0

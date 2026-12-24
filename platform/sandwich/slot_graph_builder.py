@@ -134,7 +134,7 @@ class SlotGraphBuilder:
                         # Initialize statistics for non-transaction nodes
                         if attrs.get('node_type') != 'transaction':
                             node_stats[node] = {
-                                'num_transactions': 0,
+                                'num_transactions': 1,
                                 'first_tx': tx_signature,
                                 'last_tx': tx_signature,
                                 'transfers_in': 0,
@@ -150,6 +150,12 @@ class SlotGraphBuilder:
                 if G.has_node(tx_node_id):
                     G.nodes[tx_node_id]['position_in_slot'] = tx_idx
                     G.nodes[tx_node_id]['block_time'] = tx.get('blockTime')
+                    # Propagate per-transaction attributes used by node features
+                    instructions = parsed_tx.get('instructions', [])
+                    G.nodes[tx_node_id]['fee'] = parsed_tx.get('fee', 0)
+                    G.nodes[tx_node_id]['success'] = parsed_tx.get('success', True)
+                    G.nodes[tx_node_id]['num_transfers'] = parsed_tx.get('num_transfers', 0)
+                    G.nodes[tx_node_id]['num_instructions'] = len(instructions)
 
                 # Merge edges (accumulate with transaction_id)
                 for u, v, key, attrs in tx_graph.edges(keys=True, data=True):

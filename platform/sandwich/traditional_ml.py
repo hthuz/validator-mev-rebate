@@ -20,6 +20,8 @@ from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_sc
 import json
 from pathlib import Path
 
+from sandwich.graph_converter import GraphConverter
+
 try:
     import xgboost as xgb
     HAS_XGB = True
@@ -33,8 +35,61 @@ except ImportError:
     HAS_LGB = False
 
 
+# Per-dimension names matching graph_converter's transaction features
+TX_DIM_NAMES = [
+    'fee_norm',
+    'num_transfers',
+    'num_instructions',
+    'position_in_slot',
+    'success',
+    'num_initiated_programs',
+]
+
+# Transactions features must not encode the label. This set is kept as a
+# regression guard: if any of these names reappear, the feature leaks the target.
+TX_LEAKY_DIMS = {'is_sandwich', 'role_frontrun', 'role_victim', 'role_backrun'}
+
+
 class GraphFeatureExtractor:
     """Extract features from PyG heterogeneous graphs for traditional ML."""
+
+    @staticmethod
+    def get_graph_feature_names(data):
+        """
+        Build human-readable names aligned with extract_graph_features().
+
+        Args:
+            data: One PyG HeteroData sample (used only to know the tx feature dim)
+
+        Returns:
+            List[str] of the same length as extract_graph_features()[0]
+        """
+        names = ['num_transactions', 'num_wallets', 'num_token_accounts',
+                 'num_programs', 'num_mints', 'total_edges']
+
+        has_tx = 'transaction' in data.node_types and data['transaction'].x is not None
+        if has_tx:
+            tx_dim = data['transaction'].x.shape[1]
+            names.extend([
+                'num_transactions(tx)',
+                'tx_feat_global_mean',
+                'tx_feat_global_std',
+                'tx_feat_global_min',
+                'tx_feat_global_max',
+            ])
+            for i in range(min(5, tx_dim)):
+                base = TX_DIM_NAMES[i] if i < len(TX_DIM_NAMES) else f'tx_dim{i}'
+                names.extend([f'tx.{base}.mean', f'tx.{base}.std'])
+        else:
+            names.extend([f'tx_feat_{i}' for i in range(15)])
+
+        names.extend(['num_wallets(w)', 'wallet_feat_mean', 'wallet_feat_std'])
+        names.extend(['num_token_accounts(ta)', 'token_account_feat_mean', 'token_account_feat_std'])
+        names.extend(['num_programs(prog)', 'prog_feat_mean', 'prog_feat_std'])
+        names.extend(['num_mints(m)', 'mint_feat_mean', 'mint_feat_std'])
+        names.extend([f'edges.{s}_{t}_{d}' for s, t, d in GraphConverter.EDGE_TYPES])
+
+        return names
 
     @staticmethod
     def extract_graph_features(data):
@@ -47,12 +102,17 @@ class GraphFeatureExtractor:
         """
         features = []
 
-        # Graph-level features
+        # Graph-level node counts
         num_transactions = data['transaction'].x.shape[0] if 'transaction' in data.node_types else 0
-        num_accounts = data['account'].x.shape[0] if 'account' in data.node_types else 0
+        num_wallets = data['wallet'].x.shape[0] if 'wallet' in data.node_types else 0
+        num_token_accounts = data['token_account'].x.shape[0] if 'token_account' in data.node_types else 0
         num_programs = data['program'].x.shape[0] if 'program' in data.node_types else 0
+        num_mints = data['mint'].x.shape[0] if 'mint' in data.node_types else 0
 
-        features.extend([num_transactions, num_accounts, num_programs])
+        features.extend([
+            num_transactions, num_wallets, num_token_accounts,
+            num_programs, num_mints,
+        ])
 
         # Edge statistics
         total_edges = sum(data[et].edge_index.shape[1] for et in data.edge_types)
@@ -78,40 +138,21 @@ class GraphFeatureExtractor:
         else:
             features.extend([0] * 15)
 
-        # Account node features
-        if 'account' in data.node_types and data['account'].x is not None:
-            acc_features = data['account'].x
-            features.extend([
-                acc_features.shape[0],
-                acc_features.mean().item(),
-                acc_features.std().item(),
-            ])
-        else:
-            features.extend([0] * 3)
+        # Aggregate node features for the remaining node types
+        for node_type in ['wallet', 'token_account', 'program', 'mint']:
+            if node_type in data.node_types and data[node_type].x is not None:
+                node_feat = data[node_type].x
+                features.extend([
+                    node_feat.shape[0],
+                    node_feat.mean().item(),
+                    node_feat.std().item(),
+                ])
+            else:
+                features.extend([0] * 3)
 
-        # Program node features
-        if 'program' in data.node_types and data['program'].x is not None:
-            prog_features = data['program'].x
-            features.extend([
-                prog_features.shape[0],
-                prog_features.mean().item(),
-                prog_features.std().item(),
-            ])
-        else:
-            features.extend([0] * 3)
-
-        # Edge type counts
-        edge_type_counts = {}
-        for et in data.edge_types:
-            edge_type_counts[str(et)] = data[et].edge_index.shape[1]
-
-        # Flatten edge type counts (use known edge types order)
-        known_edge_types = [
-            ('transaction', 'initiates', 'program'),
-            ('transaction', 'from', 'account'),
-            ('transaction', 'to', 'account'),
-        ]
-        for et in known_edge_types:
+        # Edge type counts (fixed order from GraphConverter.EDGE_TYPES)
+        edge_type_counts = {str(et): data[et].edge_index.shape[1] for et in data.edge_types}
+        for et in GraphConverter.EDGE_TYPES:
             features.append(edge_type_counts.get(str(et), 0))
 
         # Graph label
@@ -146,7 +187,10 @@ class GraphFeatureExtractor:
             node_feat.extend(tx_node_features[i].tolist())
 
             # Graph-level context (shared by all nodes in this graph)
-            num_accounts = data['account'].x.shape[0] if 'account' in data.node_types else 0
+            num_accounts = (
+                (data['wallet'].x.shape[0] if 'wallet' in data.node_types else 0)
+                + (data['token_account'].x.shape[0] if 'token_account' in data.node_types else 0)
+            )
             num_programs = data['program'].x.shape[0] if 'program' in data.node_types else 0
             total_edges = sum(data[et].edge_index.shape[1] for et in data.edge_types)
 

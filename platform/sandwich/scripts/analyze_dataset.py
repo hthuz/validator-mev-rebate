@@ -21,7 +21,16 @@ import seaborn as sns
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from sandwich.traditional_ml import GraphFeatureExtractor, prepare_dataset
+from sandwich.traditional_ml import (
+    GraphFeatureExtractor,
+    prepare_dataset,
+    TX_LEAKY_DIMS,
+)
+
+
+def is_leaky_feature(name):
+    """Feature derived from the node label -> leaks the target."""
+    return any(dim in name for dim in TX_LEAKY_DIMS)
 
 
 def analyze_class_distribution(data_list):
@@ -76,6 +85,14 @@ def analyze_feature_separability(data_list, output_dir):
     # Extract features
     X, y = prepare_dataset(data_list, task='graph')
 
+    # Feature names aligned with the feature matrix columns
+    feature_names = GraphFeatureExtractor.get_graph_feature_names(data_list[0])
+    if len(feature_names) != X.shape[1]:
+        feature_names = [
+            feature_names[i] if i < len(feature_names) else f'feature_{i}'
+            for i in range(X.shape[1])
+        ]
+
     print(f"\nFeature matrix shape: {X.shape}")
     print(f"Number of features: {X.shape[1]}")
 
@@ -97,6 +114,7 @@ def analyze_feature_separability(data_list, output_dir):
 
         feature_scores.append({
             'feature_idx': i,
+            'feature_name': feature_names[i],
             'score': score,
             'pos_mean': pos_mean,
             'neg_mean': neg_mean,
@@ -109,14 +127,25 @@ def analyze_feature_separability(data_list, output_dir):
 
     print(f"\nTop 10 most separable features:")
     for i, feat in enumerate(feature_scores[:10]):
-        print(f"  {i+1}. Feature {feat['feature_idx']}: "
+        leak = "  <-- LABEL LEAK" if is_leaky_feature(feat['feature_name']) else ""
+        print(f"  {i+1}. Feature {feat['feature_idx']} ({feat['feature_name']}): "
               f"score={feat['score']:.3f}, "
               f"pos_mean={feat['pos_mean']:.3f}, "
-              f"neg_mean={feat['neg_mean']:.3f}")
+              f"neg_mean={feat['neg_mean']:.3f}{leak}")
+
+    # Report features that directly encode the node label
+    leaky = [f for f in feature_scores if is_leaky_feature(f['feature_name'])]
+    if leaky:
+        print(f"\n⚠️  {len(leaky)} feature(s) are derived from the node label "
+              f"and leak the target:")
+        for f in leaky:
+            print(f"  - {f['feature_name']} (score={f['score']:.3f})")
+        print("  => These can produce near-perfect (0.95-1.00) scores for any model.")
+        print("     Rebuild the dataset without is_sandwich / role_* tx features.")
 
     # Save scores
-    with open(output_dir / 'feature_separability.json', 'w') as f:
-        json.dump(feature_scores, f, indent=2)
+    # with open(output_dir / 'feature_separability.json', 'w') as f:
+    #     json.dump(feature_scores, f, indent=2)
 
     # Plot top features
     fig, axes = plt.subplots(2, 5, figsize=(20, 8))
@@ -130,7 +159,10 @@ def analyze_feature_separability(data_list, output_dir):
         neg_data = X[y == 0, idx]
 
         ax.hist([neg_data, pos_data], bins=20, label=['No sandwich', 'Has sandwich'], alpha=0.7)
-        ax.set_title(f'Feature {idx} (score={feat["score"]:.2f})')
+        title = f'{feat["feature_name"]} (score={feat["score"]:.2f})'
+        if is_leaky_feature(feat['feature_name']):
+            title = f'[LEAK] {title}'
+        ax.set_title(title, fontsize=9)
         ax.legend()
 
     plt.tight_layout()
@@ -152,7 +184,11 @@ def analyze_graph_complexity(data_list):
 
     for data in data_list:
         num_tx = data['transaction'].x.shape[0] if 'transaction' in data.node_types else 0
-        num_acc = data['account'].x.shape[0] if 'account' in data.node_types else 0
+        num_acc = sum(
+            data[nt].x.shape[0]
+            for nt in ['wallet', 'token_account', 'mint']
+            if nt in data.node_types
+        )
         num_prog = data['program'].x.shape[0] if 'program' in data.node_types else 0
         total_nodes = num_tx + num_acc + num_prog
 
@@ -192,6 +228,23 @@ def suggest_improvements(feature_scores, graph_labels, graph_complexity):
     print("="*80)
 
     suggestions = []
+
+    # Check label leakage (features derived from node labels)
+    leaky = [f for f in feature_scores if is_leaky_feature(f['feature_name'])]
+    if leaky:
+        suggestions.append({
+            'issue': 'Label leakage in features',
+            'description': 'Features derived from the node label (is_sandwich / role_*) '
+                          'are present, e.g. ' +
+                          ', '.join(f"{f['feature_name']}(score={f['score']:.2f})"
+                                    for f in leaky[:3]) +
+                          '. This makes nearly every model score 0.95-1.00.',
+            'solutions': [
+                '1. Rebuild the dataset without is_sandwich / role_* tx features',
+                '2. Or drop these columns before training/evaluation',
+                '3. Re-run this analysis to confirm separability drops'
+            ]
+        })
 
     # Check feature separability
     top_scores = [f['score'] for f in feature_scores[:5]]
@@ -298,11 +351,19 @@ def main():
         'num_negative': len(graph_labels) - sum(graph_labels),
         'imbalance_ratio': (len(graph_labels) - sum(graph_labels)) / sum(graph_labels),
         'top_feature_scores': [f['score'] for f in feature_scores[:10]],
+        'top_features': [
+            {'idx': f['feature_idx'], 'name': f['feature_name'], 'score': f['score']}
+            for f in feature_scores[:10]
+        ],
+        'leaky_features': [f['feature_name'] for f in feature_scores
+                           if is_leaky_feature(f['feature_name'])],
         'suggestions': [s['issue'] for s in suggestions]
     }
 
-    with open(Path(args.output_dir) / 'summary.json', 'w') as f:
-        json.dump(summary, f, indent=2)
+
+    print("summary", summary)
+    # with open(Path(args.output_dir) / 'summary.json', 'w') as f:
+    #     json.dump(summary, f, indent=2)
 
     print(f"\n{'='*80}")
     print(f"Analysis complete! Results saved to {args.output_dir}/")
