@@ -43,7 +43,9 @@ class GraphVisualizer:
                   output_path: Optional[str] = None,
                   figsize: tuple = (16, 12),
                   show_labels: bool = True,
-                  layout: str = 'spring') -> None:
+                  layout: str = 'spring',
+                  node_size: int = 800,
+                  font_size: int = 8) -> None:
         """
         Visualize transaction graph
 
@@ -53,13 +55,20 @@ class GraphVisualizer:
             figsize: Figure size (width, height)
             show_labels: Whether to show node labels
             layout: Layout algorithm ('spring', 'circular', 'hierarchical')
+            node_size: Size of nodes (smaller for large graphs)
+            font_size: Font size for labels (smaller for large graphs)
         """
         if G.number_of_nodes() == 0:
             logger.warning("Graph is empty, nothing to visualize")
             return
 
+        graph_type = G.graph.get('graph_type', 'single_transaction')
         signature = G.graph.get('signature', 'unknown')
-        logger.info(f"Visualizing graph for transaction: {signature}")
+
+        if graph_type == 'slot_merged':
+            logger.info(f"Visualizing merged slot graph: slot {G.graph.get('slot')}")
+        else:
+            logger.info(f"Visualizing graph for transaction: {signature}")
 
         # Create figure
         _, ax = plt.subplots(figsize=figsize)
@@ -84,7 +93,7 @@ class GraphVisualizer:
             nodes = [n for n, d in G.nodes(data=True) if d.get('node_type') == node_type]
             if nodes:
                 nx.draw_networkx_nodes(G, pos, nodelist=nodes,
-                                      node_color=color, node_size=800,
+                                      node_color=color, node_size=node_size,
                                       alpha=0.9, ax=ax)
 
         # Draw edges by type
@@ -102,7 +111,7 @@ class GraphVisualizer:
             # Node labels
             node_labels = {node: data.get('label', node[:8] + '...')
                           for node, data in G.nodes(data=True)}
-            nx.draw_networkx_labels(G, pos, node_labels, font_size=8,
+            nx.draw_networkx_labels(G, pos, node_labels, font_size=font_size,
                                    font_weight='bold', ax=ax)
 
             # Edge labels (amounts for transfer edges, instruction names for invocations)
@@ -178,13 +187,22 @@ class GraphVisualizer:
                     ax=ax
                 )
 
-        # Add title with transaction info
-        title = f"Transaction Graph\n"
-        title += f"Signature: {signature[:32]}...\n"
-        title += f"Slot: {G.graph.get('slot', 'N/A')} | "
-        title += f"Nodes: {G.number_of_nodes()} | "
-        title += f"Edges: {G.number_of_edges()} | "
-        title += f"Transfers: {G.graph.get('num_transfers', 0)}"
+        # Add title with graph info
+        graph_type = G.graph.get('graph_type', 'single_transaction')
+
+        if graph_type == 'slot_merged':
+            title = f"Slot Merged Graph\n"
+            title += f"Slot: {G.graph.get('slot', 'N/A')} | "
+            title += f"Transactions: {G.graph.get('num_transactions_valid', 0)}/{G.graph.get('num_transactions_total', 0)} | "
+            title += f"Nodes: {G.number_of_nodes()} | "
+            title += f"Edges: {G.number_of_edges()}"
+        else:
+            title = f"Transaction Graph\n"
+            title += f"Signature: {signature[:32]}...\n"
+            title += f"Slot: {G.graph.get('slot', 'N/A')} | "
+            title += f"Nodes: {G.number_of_nodes()} | "
+            title += f"Edges: {G.number_of_edges()} | "
+            title += f"Transfers: {G.graph.get('num_transfers', 0)}"
 
         ax.set_title(title, fontsize=12, fontweight='bold', pad=20)
         ax.axis('off')

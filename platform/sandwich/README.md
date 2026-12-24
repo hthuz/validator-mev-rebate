@@ -152,12 +152,127 @@ Add to `.env`:
 SANDWICH_BLOCK_PATH=/path/to/data
 ```
 
+## Batch Processing & Label Integration (Phase 2 - ✅ Completed)
+
+### Overview
+
+Integrated sandwich attack labels from ClickHouse and batch processed 100 slots to generate a labeled dataset for GNN training.
+
+### Dataset Statistics
+
+```
+Processed slots: 99/100 (99%)
+Slots with sandwich: 16 (16.2%)
+Total sandwich transactions: 108
+  - Frontrun: ~27
+  - Victim: ~54
+  - Backrun: ~27
+
+Total nodes: 104,275
+Total edges: 223,046
+Dataset size: 29MB
+Average per slot: 1,053 nodes, 2,253 edges
+```
+
+### Quick Start
+
+```python
+from sandwich.batch_processor import BatchProcessor
+
+# Process multiple slots
+processor = BatchProcessor(output_dir='output/graphs')
+stats = processor.process_available_slots(max_slots=10, start_from=345600000)
+
+# Load saved graph
+graph = processor.load_graph(slot=345600013)
+
+# Check labels
+print(f"Has sandwich: {graph.graph['has_sandwich']}")
+print(f"Sandwich txs: {graph.graph['num_sandwich_txs']}")
+print(f"Role counts: {graph.graph['sandwich_role_counts']}")
+```
+
+### Command Line
+
+```bash
+# Process 100 slots
+python sandwich/scripts/batch_process.py --max-slots 100
+
+# Test labels
+python sandwich/scripts/batch_process.py --max-slots 5 --test-labels
+
+# Process with instructions (slower but more complete)
+python sandwich/scripts/batch_process.py --max-slots 10 --include-instructions
+```
+
+### Documentation
+
+- Full guide: `docx/phase2_summary.md`
+- Dataset info: `docx/phase2_complete.md`
+- Batch script: `scripts/batch_process.py`
+
+## Slot-Level Graph Merging (Phase 1 - ✅ Completed)
+
+### Overview
+
+Multiple transactions within a slot can now be merged into a unified heterogeneous graph. This enables:
+- Cross-transaction pattern detection
+- Entity-level feature aggregation
+- Temporal analysis within slots
+
+### Quick Start
+
+```python
+from sandwich.slot_graph_builder import SlotGraphBuilder
+
+builder = SlotGraphBuilder()
+
+# Merge full slot
+graph = builder.merge_slot(slot=345600001, include_instructions=True)
+
+# Or merge a subset (for debugging/visualization)
+from sandwich.data_loader import TransactionDataLoader
+
+loader = TransactionDataLoader()
+transactions = loader.load_transactions('block_345600001.parquet')
+subset_graph = builder.merge_slot_range(transactions, start_idx=0, end_idx=10, slot=345600001)
+
+# Visualize
+from sandwich.visualizer import GraphVisualizer
+
+visualizer = GraphVisualizer()
+visualizer.visualize(subset_graph, output_path='output/merged.png', node_size=600, font_size=7)
+```
+
+### Key Features
+
+1. **Node Reuse Strategy**: Same address = same node (programs, wallets, token accounts, mints shared across transactions)
+2. **Transaction Filtering**: Automatically skips vote transactions, failed transactions, and transactions with no transfers
+3. **Enhanced Attributes**:
+   - Nodes: `num_transactions`, `first_tx`, `last_tx`, `transfers_in`, `transfers_out`
+   - Edges: `transaction_id` (source transaction signature)
+   - Graph: `num_transactions_valid`, `num_transactions_skipped`
+4. **Range Merging**: Merge specific transaction ranges for visualization/debugging
+
+### Documentation
+
+- Full guide: `docx/slot_graph_merging.md`
+- Test script: `scripts/build_slot_graph.py`
+
+### Statistics (Example: slot 345600001, first 10 transactions)
+
+```
+Transactions: 10 total, 4 valid (merged), 6 skipped (filtered)
+Nodes: 29 (16 wallets, 4 transactions, 4 token accounts, 3 programs, 2 mints)
+Edges: 29 (12 sol_transfer, 4 has_mint, 4 own, 4 invoke, 3 initiates, 2 transfer)
+```
+
 ## Current Limitations
 
-1. **Transaction-level only**: Currently processes individual transactions, not multi-transaction patterns
-2. **Token Program only**: Only parses SPL Token Program and Token-2022 transfers
-3. **Parsed instructions only**: Raw instruction decoding not yet implemented
-4. **No DEX-specific parsing**: Does not yet decode DEX swap instructions
+1. **Slot-level only**: Currently processes single slots, not cross-slot patterns
+2. **No PyG conversion yet**: NetworkX graphs not yet converted to PyTorch Geometric format
+3. **No label integration**: ClickHouse sandwich labels not yet integrated
+4. **Manual feature extraction**: Node/edge features for GNN need to be designed
 
 ## Example Output
 
@@ -183,15 +298,42 @@ Token Transfers:
   3. DoKYL746... → BGYgYAnX... (7105328, Gio Token)
 ```
 
-## Next Steps
+## Development Roadmap
 
-According to the design document, the next phases are:
+### ✅ Phase 1: Slot-Level Graph Merging (Completed)
+- [x] Merge multiple transactions into unified graph
+- [x] Node reuse strategy (shared entities)
+- [x] Transaction filtering (vote, failed, no-transfer)
+- [x] Enhanced node/edge attributes
+- [x] Range merging for visualization
+- [x] Statistics and summaries
 
-1. **Phase 2**: DEX adapter for swap reconstruction (starting with PumpSwap)
-2. **Phase 3**: Enhanced heterogeneous graph with more node/edge types
-3. **Phase 4**: Multi-transaction temporal graph generation
-4. **Phase 5**: GNN model for sandwich detection
-5. **Phase 6**: End-to-end pipeline integration
+### ✅ Phase 2: Batch Processing & Label Integration (Completed)
+- [x] Batch processing for multiple slots
+- [x] ClickHouse label integration (sandwich detection data)
+- [x] Node-level labels (frontrun/victim/backrun)
+- [x] Graph-level labels (contains sandwich or not)
+- [x] Generate 100-slot dataset (99 slots, 108 sandwich txs)
+
+### 📋 Phase 3: PyTorch Geometric Conversion
+- [ ] NetworkX → PyG HeteroData conversion
+- [ ] Node feature extraction (transaction, wallet, program, etc.)
+- [ ] Edge feature extraction (transfer amounts, instruction types)
+- [ ] Save dataset as `.pt` files
+- [ ] Data loader for GNN training
+
+### 📋 Phase 4: GNN Model Implementation
+- [ ] Heterogeneous GNN architecture design
+- [ ] Graph-level classification (sandwich detection)
+- [ ] Node-level classification (role identification)
+- [ ] Training/validation pipeline
+- [ ] Evaluation metrics (precision, recall, F1)
+
+### 📋 Phase 5: End-to-End Pipeline
+- [ ] Automated data ingestion
+- [ ] Real-time inference
+- [ ] Model deployment
+- [ ] Performance monitoring
 
 ## Dependencies
 

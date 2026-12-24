@@ -74,6 +74,14 @@ class TransactionGraphBuilder:
         for transfer in parsed_tx.get('sol_transfers', []):
             self._add_sol_transfer_to_graph(G, transfer)
 
+        # Always add transaction node (even without instructions)
+        tx_id = f"tx:{signature[:16]}"
+        if not G.has_node(tx_id):
+            G.add_node(tx_id,
+                      node_type=self.TRANSACTION,
+                      signature=signature,
+                      label=f"TX:{signature[:8]}")
+
         # Add invocation tree (program call hierarchy)
         if include_instructions:
             self._build_invocation_tree(G, parsed_tx.get('instructions', []), signature)
