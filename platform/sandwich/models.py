@@ -33,7 +33,9 @@ class BaseHeteroGNN(nn.Module):
         hidden_dim=64,
         num_layers=2,
         dropout=0.3,
-        pooling='mean'
+        pooling='mean',
+        num_node_classes=2,
+        use_node_readout=True
     ):
         super().__init__()
 
@@ -43,43 +45,95 @@ class BaseHeteroGNN(nn.Module):
         self.num_layers = num_layers
         self.dropout = dropout
         self.pooling = pooling
+        self.num_node_classes = num_node_classes
+        self.use_node_readout = use_node_readout
 
-        # Input projection for each node type
+        # Relation-aware node readout: concat own embedding with per-relation
+        # max-pooled neighbour embeddings of all edges pointing into transactions.
+        self.incoming_relations = [
+            et for et in edge_types if et[2] == 'transaction'
+        ] if use_node_readout else []
+        node_readout_dim = hidden_dim * (1 + len(self.incoming_relations))
+
+        # Input projection for each node type.
+        # BatchNorm keeps large raw-scale features (e.g. raw slot position, counts)
+        # from dominating the network and destabilising training.
         self.input_projs = nn.ModuleDict({
-            node_type: Linear(node_feature_dims[node_type], hidden_dim)
+            node_type: nn.Sequential(
+                Linear(node_feature_dims[node_type], hidden_dim),
+                nn.BatchNorm1d(hidden_dim),
+            )
             for node_type in node_types
         })
 
-        # Graph-level classification head
+        # Graph-level classification head.
+        # Input is [pooled tx embedding] + [per-node-type log counts], so the model
+        # can see graph size/activity that mean-pooling alone discards.
+        self.graph_stats_dim = len(node_types)
         self.graph_classifier = nn.Sequential(
-            Linear(hidden_dim, hidden_dim // 2),
+            Linear(hidden_dim + self.graph_stats_dim, hidden_dim // 2),
             nn.ReLU(),
             nn.Dropout(dropout),
             Linear(hidden_dim // 2, 2)
         )
 
-        # Node-level classification head
+        # Node-level classification head (binary: normal vs sandwich).
+        # Input includes relation-aware neighbour aggregation.
         self.node_classifier = nn.Sequential(
-            Linear(hidden_dim, hidden_dim // 2),
+            Linear(node_readout_dim, hidden_dim // 2),
             nn.ReLU(),
             nn.Dropout(dropout),
-            Linear(hidden_dim // 2, 4)
+            Linear(hidden_dim // 2, num_node_classes)
         )
 
+    def _node_readout(self, h_dict, edge_index_dict):
+        """Concat tx embeddings with max-pooled neighbours per incoming relation."""
+        tx = h_dict['transaction']
+        parts = [tx]
+        for src, rel, dst in self.incoming_relations:
+            et = (src, rel, dst)
+            if edge_index_dict is not None and et in edge_index_dict and src in h_dict:
+                ei = edge_index_dict[et]
+                if ei.numel() > 0:
+                    agg = tx.new_full(tx.shape, float('-inf'))
+                    agg.index_reduce_(0, ei[1], h_dict[src][ei[0]], 'amax',
+                                      include_self=False)
+                    agg = torch.where(torch.isfinite(agg), agg, torch.zeros_like(agg))
+                else:
+                    agg = torch.zeros_like(tx)
+            else:
+                agg = torch.zeros_like(tx)
+            parts.append(agg)
+        return torch.cat(parts, dim=1)
+
+    def _graph_stats(self, pooled, batch_dict):
+        """Per-graph log node counts per node type, shape [B, num_node_types]."""
+        B = pooled.size(0)
+        device = pooled.device
+        cols = []
+        for node_type in self.node_types:
+            if batch_dict is not None and node_type in batch_dict:
+                counts = torch.bincount(batch_dict[node_type].to(device), minlength=B).float()
+            else:
+                counts = torch.zeros(B, device=device)
+            cols.append(torch.log1p(counts))
+        return torch.stack(cols, dim=1)
+
     def _pool_graph(self, tx_embeddings, batch_dict):
-        """Graph pooling for graph-level prediction."""
+        """Graph pooling for graph-level prediction (pooled embedding + size stats)."""
         if batch_dict is not None and 'transaction' in batch_dict:
             batch = batch_dict['transaction']
-            if self.pooling == 'mean':
-                return global_mean_pool(tx_embeddings, batch)
-            elif self.pooling == 'max':
-                return global_max_pool(tx_embeddings, batch)
+            if self.pooling == 'max':
+                pooled = global_max_pool(tx_embeddings, batch)
             elif self.pooling == 'sum':
-                return global_add_pool(tx_embeddings, batch)
+                pooled = global_add_pool(tx_embeddings, batch)
             else:
-                return global_mean_pool(tx_embeddings, batch)
+                pooled = global_mean_pool(tx_embeddings, batch)
         else:
-            return tx_embeddings.mean(dim=0, keepdim=True)
+            pooled = tx_embeddings.mean(dim=0, keepdim=True)
+
+        stats = self._graph_stats(pooled, batch_dict)
+        return torch.cat([pooled, stats], dim=1)
 
     def forward(self, x_dict, edge_index_dict, batch_dict=None):
         raise NotImplementedError
@@ -132,7 +186,7 @@ class HeteroGraphSAGE(BaseHeteroGNN):
         tx_embeddings = h_dict['transaction']
         graph_embedding = self._pool_graph(tx_embeddings, batch_dict)
         graph_logits = self.graph_classifier(graph_embedding)
-        node_logits = self.node_classifier(tx_embeddings)
+        node_logits = self.node_classifier(self._node_readout(h_dict, edge_index_dict))
 
         return graph_logits, node_logits
 
@@ -182,7 +236,7 @@ class HeteroGCN(BaseHeteroGNN):
         tx_embeddings = h_dict['transaction']
         graph_embedding = self._pool_graph(tx_embeddings, batch_dict)
         graph_logits = self.graph_classifier(graph_embedding)
-        node_logits = self.node_classifier(tx_embeddings)
+        node_logits = self.node_classifier(self._node_readout(h_dict, edge_index_dict))
 
         return graph_logits, node_logits
 
@@ -241,7 +295,7 @@ class HeteroGAT(BaseHeteroGNN):
         tx_embeddings = h_dict['transaction']
         graph_embedding = self._pool_graph(tx_embeddings, batch_dict)
         graph_logits = self.graph_classifier(graph_embedding)
-        node_logits = self.node_classifier(tx_embeddings)
+        node_logits = self.node_classifier(self._node_readout(h_dict, edge_index_dict))
 
         return graph_logits, node_logits
 
@@ -294,7 +348,7 @@ class HeteroGIN(BaseHeteroGNN):
         tx_embeddings = h_dict['transaction']
         graph_embedding = self._pool_graph(tx_embeddings, batch_dict)
         graph_logits = self.graph_classifier(graph_embedding)
-        node_logits = self.node_classifier(tx_embeddings)
+        node_logits = self.node_classifier(self._node_readout(h_dict, edge_index_dict))
 
         return graph_logits, node_logits
 
@@ -309,7 +363,8 @@ class HeteroMLP(BaseHeteroGNN):
     def __init__(self, node_types, edge_types, node_feature_dims,
                  hidden_dim=64, num_layers=2, dropout=0.3, pooling='mean'):
         super().__init__(node_types, edge_types, node_feature_dims,
-                        hidden_dim, num_layers, dropout, pooling)
+                        hidden_dim, num_layers, dropout, pooling,
+                        use_node_readout=False)
 
         # MLP layers (no message passing)
         self.mlp_layers = nn.ModuleList()
@@ -335,7 +390,7 @@ class HeteroMLP(BaseHeteroGNN):
         tx_embeddings = h_dict['transaction']
         graph_embedding = self._pool_graph(tx_embeddings, batch_dict)
         graph_logits = self.graph_classifier(graph_embedding)
-        node_logits = self.node_classifier(tx_embeddings)
+        node_logits = self.node_classifier(self._node_readout(h_dict, edge_index_dict))
 
         return graph_logits, node_logits
 

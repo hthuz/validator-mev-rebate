@@ -7,29 +7,51 @@ This module handles:
 3. Feature extraction for nodes and edges
 4. Label conversion for supervised learning
 """
-from typing import Dict, List, Tuple, Optional, Set
+from typing import Any, Dict, List, Tuple, Optional, Set
 import torch
 import networkx as nx
 import numpy as np
 
 from torch_geometric.data import HeteroData
 
+from sandwich.programs import DEX_PROGRAMS
 from log import setup_logger
 
 logger = setup_logger(__name__)
+
+# Stable integer id per known DEX program (used as the swap node dex_id feature)
+DEX_INDEX = {program_id: idx for idx, program_id in enumerate(DEX_PROGRAMS)}
+SWAP_KIND_INDEX = {'buy': 0, 'sell': 1, 'swap': 2, 'other': 3}
 
 
 class GraphConverter:
     """Convert NetworkX MultiDiGraph to PyG HeteroData"""
 
     # Node types in order
-    NODE_TYPES = ['transaction', 'wallet', 'token_account', 'program', 'mint']
+    NODE_TYPES = ['transaction', 'swap', 'wallet', 'token_account', 'program', 'mint']
 
     # Edge types as (source_type, edge_type, dest_type)
-    # Based on actual graph structure analysis
     EDGE_TYPES = [
         # Transaction initiates program
         ('transaction', 'initiates', 'program'),
+
+        # Transaction executes a DEX swap event
+        ('transaction', 'executes', 'swap'),
+        ('swap', 'via', 'program'),
+
+        # Transaction / swap directly touch the entities they involve
+        ('transaction', 'touches_wallet', 'wallet'),
+        ('transaction', 'touches_token_account', 'token_account'),
+        ('transaction', 'touches_mint', 'mint'),
+        ('swap', 'touches_token_account', 'token_account'),
+        ('swap', 'touches_mint', 'mint'),
+
+        # Transaction signer (fee payer). Attacker frontrun/backrun share a signer,
+        # which is a real signal the GNN can exploit through message passing.
+        ('transaction', 'signer', 'wallet'),
+
+        # Transaction ordering within a slot
+        ('transaction', 'precedes', 'transaction'),
 
         # Program invokes program (CPI)
         ('program', 'invoke', 'program'),
@@ -50,6 +72,24 @@ class GraphConverter:
         # Mint relationships
         ('token_account', 'has_mint', 'mint'),
     ]
+
+    # Reverse edges so that transaction/swap nodes actually receive messages.
+    # Without these, no edge ever points *into* a transaction node and the GNN's
+    # transaction embeddings stay at their input projection (i.e. it degenerates
+    # into an MLP).
+    REVERSE_EDGE_MAP = {
+        ('transaction', 'initiates', 'program'): ('program', 'initiates', 'transaction'),
+        ('transaction', 'executes', 'swap'): ('swap', 'executes', 'transaction'),
+        ('swap', 'via', 'program'): ('program', 'via', 'swap'),
+        ('transaction', 'touches_wallet', 'wallet'): ('wallet', 'touches_wallet', 'transaction'),
+        ('transaction', 'touches_token_account', 'token_account'):
+            ('token_account', 'touches_token_account', 'transaction'),
+        ('transaction', 'touches_mint', 'mint'): ('mint', 'touches_mint', 'transaction'),
+        ('transaction', 'signer', 'wallet'): ('wallet', 'signer', 'transaction'),
+    }
+
+    # Self-relation that should be made bidirectional (order both ways)
+    BIDIRECTIONAL_EDGE_TYPES = [('transaction', 'precedes', 'transaction')]
 
     def __init__(self):
         logger.info("Initialized GraphConverter")
@@ -136,6 +176,17 @@ class GraphConverter:
 
             logger.debug(f"Added {len(edges)} ({src_type}, {edge_type}, {dst_type}) edges")
 
+        # Add reverse edges so transaction/swap nodes receive message-passing updates
+        for forward, reverse in self.REVERSE_EDGE_MAP.items():
+            if forward in data.edge_types and reverse not in data.edge_types:
+                data[reverse].edge_index = data[forward].edge_index.flip(0)
+
+        # Make ordering relations bidirectional
+        for edge_type in self.BIDIRECTIONAL_EDGE_TYPES:
+            if edge_type in data.edge_types:
+                ei = data[edge_type].edge_index
+                data[edge_type].edge_index = torch.cat([ei, ei.flip(0)], dim=1)
+
         # Graph-level label
         data.y = torch.tensor([1 if data.has_sandwich else 0], dtype=torch.long)
 
@@ -176,8 +227,13 @@ class GraphConverter:
         Extract features for nodes of a specific type
 
         Feature dimensions by node type (no label-derived fields allowed):
-        - transaction: [fee_norm, num_transfers, num_instructions, position_norm,
-                        success, num_initiated_programs]
+        - transaction: [fee_log, position, num_transfers, num_token_transfers,
+                        num_sol_transfers, num_instructions, num_swaps,
+                        num_unique_mints, num_initiated_programs, success,
+                        signer_tx_count, signer_prev_gap, signer_next_gap, mint_tx_count]
+        - swap: [dex_id, kind_onehot(4), is_inner, stack_height, outer_index,
+                 inner_index, token_volume, sol_volume, num_transfers,
+                 num_sol_transfers, num_accounts, arg_amount_total, arg_amount_max]
         - wallet: [num_transactions, transfers_in, transfers_out, in_degree, out_degree,
                    sol_in_volume, sol_out_volume, token_in_volume, token_out_volume,
                    num_token_accounts_owned]
@@ -188,11 +244,16 @@ class GraphConverter:
         """
         features = []
 
+        # Precompute per-slot transaction context (signer / mint adjacency) once
+        tx_context = self._build_tx_context(G) if node_type == 'transaction' else None
+
         for node in nodes:
             data = G.nodes[node]
 
             if node_type == 'transaction':
-                feat = self._extract_transaction_features(G, node, data)
+                feat = self._extract_transaction_features(G, node, data, tx_context)
+            elif node_type == 'swap':
+                feat = self._extract_swap_features(G, node, data)
             elif node_type == 'wallet':
                 feat = self._extract_wallet_features(G, node, data)
             elif node_type == 'token_account':
@@ -262,20 +323,109 @@ class GraphConverter:
 
         return stats
 
-    def _extract_transaction_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
-        """Structural features for a transaction node (6 dims, label-free)."""
-        position = data.get('position_in_slot', 0) or 0
-        position_norm = min(position / 2000.0, 1.0)
+    def _build_tx_context(self, G: nx.MultiDiGraph) -> Dict[str, Any]:
+        """
+        Precompute slot-level adjacency used by transaction node features:
+        - signer -> sorted positions of transactions signed by that wallet
+        - mint   -> sorted positions of transactions touching that mint
 
+        These are derived purely from existing graph structure (signer edges and
+        touches_mint edges), no synthetic values.
+        """
+        signers: Dict[str, List[int]] = {}
+        mints: Dict[str, List[int]] = {}
+
+        for node, d in G.nodes(data=True):
+            if d.get('node_type') != 'transaction':
+                continue
+            pos = d.get('position_in_slot', 0) or 0
+
+            signer = d.get('signer')
+            if signer:
+                signers.setdefault(signer, []).append(pos)
+
+            for _, dst, attrs in G.out_edges(node, data=True):
+                if attrs.get('edge_type') == 'touches_mint':
+                    mints.setdefault(dst, []).append(pos)
+
+        for positions in signers.values():
+            positions.sort()
+        for positions in mints.values():
+            positions.sort()
+
+        return {'signers': signers, 'mints': mints}
+
+    def _extract_transaction_features(self, G: nx.MultiDiGraph, node, data: Dict,
+                                      ctx: Optional[Dict[str, Any]] = None) -> List[float]:
+        """Structural features for a transaction node (14 dims, label-free).
+
+        `position_in_slot` is intentionally kept raw (not normalized) so the model
+        sees the true ordering distance between transactions. The extra tail
+        features encode sandwich-relevant adjacency: how many transactions share
+        this signer / mint and how far the nearest same-signer neighbours are.
+        """
         stats = self._edge_amount_stats(G, node)
+        pos = int(data.get('position_in_slot', 0) or 0)
+
+        # Signer adjacency
+        signer_count = 0
+        prev_gap = -1.0
+        next_gap = -1.0
+        signer = data.get('signer')
+        if ctx and signer and signer in ctx['signers']:
+            positions = ctx['signers'][signer]
+            signer_count = len(positions)
+            idx = positions.index(pos) if pos in positions else None
+            if idx is not None:
+                if idx > 0:
+                    prev_gap = float(pos - positions[idx - 1])
+                if idx + 1 < len(positions):
+                    next_gap = float(positions[idx + 1] - pos)
+
+        # Mint co-occurrence: how crowded is the busiest mint this tx touches
+        mint_count = 0
+        if ctx:
+            for _, dst, attrs in G.out_edges(node, data=True):
+                if attrs.get('edge_type') == 'touches_mint' and dst in ctx['mints']:
+                    mint_count = max(mint_count, len(ctx['mints'][dst]))
 
         return [
             self._log_norm(data.get('fee', 0), scale=15.0, cap=1.0),
-            self._log_norm(data.get('num_transfers', 0), scale=5.0, cap=1.0),
-            self._log_norm(data.get('num_instructions', 0), scale=5.0, cap=1.0),
-            position_norm,
+            float(pos),                                       # raw position
+            float(data.get('num_transfers', 0) or 0),
+            float(data.get('num_token_transfers', 0) or 0),
+            float(data.get('num_sol_transfers', 0) or 0),
+            float(data.get('num_instructions', 0) or 0),
+            float(data.get('num_swaps', 0) or 0),
+            float(data.get('num_unique_mints', 0) or 0),
+            float(stats['initiates_out']),
             1.0 if data.get('success', True) else 0.0,
-            self._log_norm(stats['initiates_out'], scale=3.0, cap=1.0),
+            self._log_norm(signer_count, scale=3.0),          # txs sharing this signer
+            prev_gap,                                         # gap to previous same-signer tx
+            next_gap,                                         # gap to next same-signer tx
+            self._log_norm(mint_count, scale=5.0),            # busiest shared-mint crowd size
+        ]
+
+    def _extract_swap_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
+        """Features for a DEX swap event node (16 dims)."""
+        dex_id = float(DEX_INDEX.get(data.get('program_id'), -1))
+        kind = SWAP_KIND_INDEX.get(data.get('swap_kind', 'other'), 3)
+        kind_onehot = [1.0 if kind == k else 0.0 for k in range(4)]
+
+        return [
+            dex_id,
+            *kind_onehot,
+            1.0 if data.get('is_inner') else 0.0,
+            float(data.get('stack_height', 1) or 1),
+            float(data.get('outer_index', 0) or 0),
+            float(data.get('inner_index', -1)),
+            self._log_norm(data.get('token_volume', 0), scale=30.0, cap=1.0),
+            self._log_norm(data.get('sol_volume', 0), scale=15.0, cap=1.0),
+            float(data.get('num_transfers', 0) or 0),
+            float(data.get('num_sol_transfers', 0) or 0),
+            float(data.get('num_accounts', 0) or 0),
+            self._log_norm(data.get('arg_amount_total', 0), scale=30.0, cap=1.0),
+            self._log_norm(data.get('arg_amount_max', 0), scale=30.0, cap=1.0),
         ]
 
     def _extract_wallet_features(self, G: nx.MultiDiGraph, node, data: Dict) -> List[float]:
@@ -339,31 +489,21 @@ class GraphConverter:
 
     def _extract_node_labels(self, G: nx.MultiDiGraph, nodes: List) -> List[int]:
         """
-        Extract node-level labels for transaction nodes
+        Extract node-level labels for transaction nodes.
 
-        Labels:
+        Binary task:
         0 = normal transaction
-        1 = frontrun
-        2 = victim
-        3 = backrun
+        1 = sandwich transaction (frontrun / victim / backrun)
+
+        Role detail is intentionally collapsed; 4-class role labels are too rare
+        and not identifiable from per-node structure. The role is still available
+        on the graph node attributes if a finer task is needed later.
         """
         labels = []
 
         for node in nodes:
             data = G.nodes[node]
-
-            if data.get('is_sandwich', False):
-                role = data.get('sandwich_role', '')
-                if role == 'frontrun':
-                    labels.append(1)
-                elif role == 'victim':
-                    labels.append(2)
-                elif role == 'backrun':
-                    labels.append(3)
-                else:
-                    labels.append(0)  # Unknown sandwich role
-            else:
-                labels.append(0)  # Normal transaction
+            labels.append(1 if data.get('is_sandwich', False) else 0)
 
         return labels
 

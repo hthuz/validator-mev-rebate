@@ -156,6 +156,11 @@ class SlotGraphBuilder:
                     G.nodes[tx_node_id]['success'] = parsed_tx.get('success', True)
                     G.nodes[tx_node_id]['num_transfers'] = parsed_tx.get('num_transfers', 0)
                     G.nodes[tx_node_id]['num_instructions'] = len(instructions)
+                    G.nodes[tx_node_id]['num_token_transfers'] = parsed_tx.get('num_token_transfers', 0)
+                    G.nodes[tx_node_id]['num_sol_transfers'] = parsed_tx.get('num_sol_transfers', 0)
+                    G.nodes[tx_node_id]['num_swaps'] = sum(
+                        1 for i in instructions if self.builder.is_swap_instruction(i)
+                    )
 
                 # Merge edges (accumulate with transaction_id)
                 for u, v, key, attrs in tx_graph.edges(keys=True, data=True):
@@ -193,6 +198,9 @@ class SlotGraphBuilder:
                 skipped_count += 1
                 continue
 
+        # Add transaction ordering edges (tx -> next tx within the slot)
+        self._add_transaction_order_edges(G)
+
         # Update node attributes with aggregated statistics
         for node_id, stats in node_stats.items():
             if G.has_node(node_id):
@@ -209,6 +217,25 @@ class SlotGraphBuilder:
         )
 
         return G
+
+    def _add_transaction_order_edges(self, G: nx.MultiDiGraph) -> None:
+        """Link consecutive transactions in slot order with a 'precedes' edge.
+
+        The edge carries the position gap so the model can distinguish adjacent
+        (potential sandwich frontrun/victim/backrun) transactions from far apart
+        ones.
+        """
+        tx_nodes = [
+            (node, G.nodes[node].get('position_in_slot', 0))
+            for node in G.nodes
+            if G.nodes[node].get('node_type') == 'transaction'
+        ]
+        if len(tx_nodes) < 2:
+            return
+
+        tx_nodes.sort(key=lambda x: x[1])
+        for (u, pos_u), (v, pos_v) in zip(tx_nodes, tx_nodes[1:]):
+            G.add_edge(u, v, edge_type='precedes', gap=abs(pos_v - pos_u))
 
     def merge_slot(
         self,

@@ -20,6 +20,7 @@ class TransactionGraphBuilder:
     PROGRAM = "program"
     MINT = "mint"
     TRANSACTION = "transaction"
+    SWAP = "swap"
 
     # Edge types
     TRANSFER = "transfer"
@@ -28,9 +29,41 @@ class TransactionGraphBuilder:
     OWN = "own"
     HAS_MINT = "has_mint"
     INITIATES = "initiates"     # Transaction initiates program call
+    SIGNER = "signer"           # Transaction signer (fee payer) wallet
+    EXECUTES = "executes"       # Transaction executes a DEX swap event
+    VIA = "via"                 # Swap event is served by a DEX program
+    PRECEDES = "precedes"       # Transaction ordering within a slot
+
+    # Swap detection keywords (matched against decoded instruction name/type)
+    SWAP_KEYWORDS = ("swap", "buy", "sell")
 
     def __init__(self):
         logger.info("Initialized TransactionGraphBuilder")
+
+    @staticmethod
+    def _to_int(value) -> int:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def is_swap_instruction(instruction) -> bool:
+        """True when an instruction looks like a DEX swap/buy/sell event"""
+        name = f"{instruction.instruction_type or ''} {instruction.instruction_name or ''}".lower()
+        return bool(instruction.is_dex) or any(k in name for k in TransactionGraphBuilder.SWAP_KEYWORDS)
+
+    @staticmethod
+    def _swap_kind(instruction) -> str:
+        """Classify a swap instruction into buy/sell/swap/other"""
+        t = f"{instruction.instruction_type or ''} {instruction.instruction_name or ''}".lower()
+        if "buy" in t:
+            return "buy"
+        if "sell" in t:
+            return "sell"
+        if "swap" in t:
+            return "swap"
+        return "other"
 
     def build_graph(self, parsed_tx: Dict[str, Any], include_instructions: bool = True) -> nx.MultiDiGraph:
         """
@@ -82,13 +115,189 @@ class TransactionGraphBuilder:
                       signature=signature,
                       label=f"TX:{signature[:8]}")
 
+        # Per-transaction attributes used by node features
+        instructions = parsed_tx.get('instructions', [])
+        swaps = [i for i in instructions if self.is_swap_instruction(i)]
+        mints = {t.mint for t in parsed_tx.get('token_transfers', []) if t.mint}
+        G.nodes[tx_id].update({
+            'fee': parsed_tx.get('fee', 0),
+            'success': parsed_tx.get('success', True),
+            'num_transfers': parsed_tx.get('num_transfers', 0),
+            'num_token_transfers': parsed_tx.get('num_token_transfers', 0),
+            'num_sol_transfers': parsed_tx.get('num_sol_transfers', 0),
+            'num_instructions': len(instructions),
+            'num_swaps': len(swaps),
+            'num_unique_mints': len(mints),
+        })
+
         # Add invocation tree (program call hierarchy)
         if include_instructions:
-            self._build_invocation_tree(G, parsed_tx.get('instructions', []), signature)
+            self._build_invocation_tree(G, instructions, signature)
+
+        # Transaction signer (fee payer) wallet -> real identity relation
+        account_keys = parsed_tx.get('account_keys') or []
+        if account_keys:
+            signer = account_keys[0]
+            if signer:
+                if not G.has_node(signer):
+                    G.add_node(signer, node_type=self.WALLET, address=signer,
+                               label=f"Wallet:{signer[:8]}")
+                G.add_edge(tx_id, signer, edge_type=self.SIGNER)
+                G.nodes[tx_id]['signer'] = signer
+
+        # Link the transaction to every entity it touches (wallets / token
+        # accounts / mints) so transaction nodes can aggregate neighbourhoods.
+        self._add_transaction_entity_edges(G, parsed_tx, tx_id)
+
+        # Add DEX swap event nodes (structured buy/sell events with amounts)
+        if include_instructions:
+            self._add_swap_nodes(G, parsed_tx, tx_id)
 
         logger.info(f"Graph built: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
 
         return G
+
+    def _add_transaction_entity_edges(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any], tx_id: str) -> None:
+        """Add transaction -> wallet/token_account/mint edges aggregating touched amounts.
+
+        Amounts come from the parsed token/SOL transfers, so every edge is grounded
+        in real on-chain data (no synthetic values).
+        """
+        touched: Dict[str, Dict[str, Any]] = {}
+
+        def record(addr, amount, is_inner=False):
+            if not addr or not G.has_node(addr):
+                return
+            node_type = G.nodes[addr].get('node_type')
+            if node_type == self.TRANSACTION or node_type == self.SWAP:
+                return
+            entry = touched.setdefault(addr, {'node_type': node_type, 'amount': 0, 'count': 0,
+                                              'inner': 0})
+            entry['amount'] += amount
+            entry['count'] += 1
+            entry['inner'] += 1 if is_inner else 0
+
+        for t in parsed_tx.get('token_transfers', []):
+            amount = self._to_int(t.amount)
+            record(t.source, amount, t.is_inner)
+            record(t.destination, amount, t.is_inner)
+            record(t.authority, 0, t.is_inner)
+            record(t.mint, amount, t.is_inner)
+
+        for s in parsed_tx.get('sol_transfers', []):
+            amount = self._to_int(s.lamports)
+            record(s.source, amount, s.is_inner)
+            record(s.destination, amount, s.is_inner)
+
+        for addr, info in touched.items():
+            node_type = info['node_type'] or 'entity'
+            G.add_edge(
+                tx_id, addr,
+                edge_type=f"touches_{node_type}",
+                amount=info['amount'],
+                transfer_count=info['count'],
+                inner_count=info['inner'],
+            )
+
+    def _add_swap_nodes(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any], tx_id: str) -> None:
+        """Create a swap node per DEX swap instruction with grounded event features."""
+        signature = parsed_tx.get('signature', '')
+        token_transfers = parsed_tx.get('token_transfers', [])
+        sol_transfers = parsed_tx.get('sol_transfers', [])
+
+        for instruction in parsed_tx.get('instructions', []):
+            if not self.is_swap_instruction(instruction):
+                continue
+
+            inner_str = f":{instruction.inner_index}" if instruction.inner_index is not None else ""
+            swap_id = f"swap:{signature[:16]}:{instruction.outer_index}{inner_str}"
+
+            # Transfers belonging to this outer instruction (real amounts)
+            group = [t for t in token_transfers if t.instruction_index == instruction.outer_index]
+            sol_group = [s for s in sol_transfers if s.instruction_index == instruction.outer_index]
+            token_volume = sum(self._to_int(t.amount) for t in group)
+            sol_volume = sum(self._to_int(s.lamports) for s in sol_group)
+
+            # Numeric IDL-decoded arguments (grounded, generic aggregation)
+            amounts = self._collect_numeric_args(instruction.args)
+
+            if not G.has_node(swap_id):
+                G.add_node(
+                    swap_id,
+                    node_type=self.SWAP,
+                    program_id=instruction.program_id,
+                    program_name=instruction.program_name,
+                    swap_kind=self._swap_kind(instruction),
+                    instruction_type=instruction.instruction_type,
+                    is_inner=instruction.is_inner,
+                    stack_height=instruction.stack_height if instruction.stack_height is not None else 1,
+                    outer_index=instruction.outer_index,
+                    inner_index=instruction.inner_index if instruction.inner_index is not None else -1,
+                    token_volume=token_volume,
+                    sol_volume=sol_volume,
+                    num_transfers=len(group),
+                    num_sol_transfers=len(sol_group),
+                    num_accounts=len(instruction.accounts),
+                    arg_amount_total=sum(abs(a) for a in amounts),
+                    arg_amount_max=max((abs(a) for a in amounts), default=0),
+                    label=f"SWAP:{signature[:6]}:{instruction.outer_index}{inner_str}",
+                )
+
+            # transaction -> swap
+            G.add_edge(tx_id, swap_id, edge_type=self.EXECUTES,
+                       outer_index=instruction.outer_index)
+
+            # Ensure the DEX program node exists (normally created by the invocation tree)
+            program_id = instruction.program_id
+            if program_id and not G.has_node(program_id):
+                G.add_node(program_id,
+                           node_type=self.PROGRAM,
+                           address=program_id,
+                           program_name=instruction.program_name,
+                           is_builtin=instruction.is_builtin,
+                           is_dex=instruction.is_dex,
+                           label=instruction.program_name)
+
+            # swap -> program
+            if program_id and G.has_node(program_id):
+                G.add_edge(swap_id, program_id, edge_type=self.VIA)
+
+            # swap -> token accounts / mints touched by this instruction's transfers
+            touched = {}
+            for t in group:
+                for addr in (t.source, t.destination):
+                    if addr and G.has_node(addr):
+                        touched.setdefault(addr, {'node_type': G.nodes[addr].get('node_type'), 'amount': 0})
+                        touched[addr]['amount'] += self._to_int(t.amount)
+                if t.mint and G.has_node(t.mint):
+                    touched.setdefault(t.mint, {'node_type': self.MINT, 'amount': 0})
+                    touched[t.mint]['amount'] += self._to_int(t.amount)
+
+            for addr, info in touched.items():
+                node_type = info['node_type'] or 'entity'
+                G.add_edge(swap_id, addr,
+                           edge_type=f"touches_{node_type}",
+                           amount=info['amount'])
+
+    @staticmethod
+    def _collect_numeric_args(args: Any) -> List[float]:
+        """Recursively collect numeric values from decoded IDL args (real values only)."""
+        values: List[float] = []
+
+        def walk(node):
+            if isinstance(node, bool):
+                return
+            if isinstance(node, (int, float)):
+                values.append(float(node))
+            elif isinstance(node, dict):
+                for v in node.values():
+                    walk(v)
+            elif isinstance(node, (list, tuple)):
+                for v in node:
+                    walk(v)
+
+        walk(args)
+        return values
 
     def _build_decimals_lookup(self, parsed_tx: Dict[str, Any]) -> Dict[str, int]:
         """

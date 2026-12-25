@@ -186,7 +186,7 @@ def analyze_graph_complexity(data_list):
         num_tx = data['transaction'].x.shape[0] if 'transaction' in data.node_types else 0
         num_acc = sum(
             data[nt].x.shape[0]
-            for nt in ['wallet', 'token_account', 'mint']
+            for nt in ['swap', 'wallet', 'token_account', 'mint']
             if nt in data.node_types
         )
         num_prog = data['program'].x.shape[0] if 'program' in data.node_types else 0

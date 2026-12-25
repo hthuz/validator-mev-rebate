@@ -37,12 +37,20 @@ except ImportError:
 
 # Per-dimension names matching graph_converter's transaction features
 TX_DIM_NAMES = [
-    'fee_norm',
-    'num_transfers',
-    'num_instructions',
+    'fee_log',
     'position_in_slot',
-    'success',
+    'num_transfers',
+    'num_token_transfers',
+    'num_sol_transfers',
+    'num_instructions',
+    'num_swaps',
+    'num_unique_mints',
     'num_initiated_programs',
+    'success',
+    'signer_tx_count',
+    'signer_prev_gap',
+    'signer_next_gap',
+    'mint_tx_count',
 ]
 
 # Transactions features must not encode the label. This set is kept as a
@@ -64,7 +72,7 @@ class GraphFeatureExtractor:
         Returns:
             List[str] of the same length as extract_graph_features()[0]
         """
-        names = ['num_transactions', 'num_wallets', 'num_token_accounts',
+        names = ['num_transactions', 'num_swaps', 'num_wallets', 'num_token_accounts',
                  'num_programs', 'num_mints', 'total_edges']
 
         has_tx = 'transaction' in data.node_types and data['transaction'].x is not None
@@ -83,6 +91,7 @@ class GraphFeatureExtractor:
         else:
             names.extend([f'tx_feat_{i}' for i in range(15)])
 
+        names.extend(['num_swaps(s)', 'swap_feat_mean', 'swap_feat_std'])
         names.extend(['num_wallets(w)', 'wallet_feat_mean', 'wallet_feat_std'])
         names.extend(['num_token_accounts(ta)', 'token_account_feat_mean', 'token_account_feat_std'])
         names.extend(['num_programs(prog)', 'prog_feat_mean', 'prog_feat_std'])
@@ -104,13 +113,14 @@ class GraphFeatureExtractor:
 
         # Graph-level node counts
         num_transactions = data['transaction'].x.shape[0] if 'transaction' in data.node_types else 0
+        num_swaps = data['swap'].x.shape[0] if 'swap' in data.node_types else 0
         num_wallets = data['wallet'].x.shape[0] if 'wallet' in data.node_types else 0
         num_token_accounts = data['token_account'].x.shape[0] if 'token_account' in data.node_types else 0
         num_programs = data['program'].x.shape[0] if 'program' in data.node_types else 0
         num_mints = data['mint'].x.shape[0] if 'mint' in data.node_types else 0
 
         features.extend([
-            num_transactions, num_wallets, num_token_accounts,
+            num_transactions, num_swaps, num_wallets, num_token_accounts,
             num_programs, num_mints,
         ])
 
@@ -139,7 +149,7 @@ class GraphFeatureExtractor:
             features.extend([0] * 15)
 
         # Aggregate node features for the remaining node types
-        for node_type in ['wallet', 'token_account', 'program', 'mint']:
+        for node_type in ['swap', 'wallet', 'token_account', 'program', 'mint']:
             if node_type in data.node_types and data[node_type].x is not None:
                 node_feat = data[node_type].x
                 features.extend([

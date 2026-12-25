@@ -67,6 +67,9 @@ Examples:
     parser.add_argument('--no-instructions', dest='include_instructions', action='store_false',
                         help='Exclude instruction/program nodes (faster)')
     parser.set_defaults(include_instructions=True)
+    parser.add_argument('--workers', type=int, default=None,
+                        help='Number of parallel worker processes '
+                             '(default: one per CPU, capped at 8; use 1 for sequential)')
     parser.add_argument('--no-labels', action='store_true',
                         help='Skip loading labels from ClickHouse')
     parser.add_argument('--no-save', action='store_true',
@@ -141,6 +144,7 @@ def main():
     logger.info(f"  Load labels: {not args.no_labels}")
     logger.info(f"  Save graphs: {not args.no_save}")
     logger.info(f"  Save format: {args.format}")
+    logger.info(f"  Workers: {args.workers if args.workers else 'auto'}")
     logger.info("="*70 + "\n")
 
     # Test labels mode
@@ -161,7 +165,8 @@ def main():
             include_instructions=args.include_instructions,
             load_labels=not args.no_labels,
             save_graphs=not args.no_save,
-            save_format=args.format
+            save_format=args.format,
+            workers=args.workers
         )
     else:
         # Available slots up to max
@@ -172,7 +177,8 @@ def main():
             include_instructions=args.include_instructions,
             load_labels=not args.no_labels,
             save_graphs=not args.no_save,
-            save_format=args.format
+            save_format=args.format,
+            workers=args.workers
         )
 
     # Print final summary

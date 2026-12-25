@@ -46,8 +46,14 @@ uv run python sandwich/scripts/train_gnn_simple.py \
     --use_focal_loss \
     --epochs 30
     
-uv run python sandwich/scripts/analyze_dataset.py \                                                        
+    
+uv run python sandwich/scripts/train_gnn_simple.py \
+	--model mlp \
     --dataset_dir output/pyg_dataset \
+    --use_focal_loss \
+    --epochs 30    
+    
+uv run python sandwich/scripts/analyze_dataset.py --dataset_dir output/pyg_dataset                       
     --output_dir output/dataset_analysis
 ```
 

@@ -7,7 +7,9 @@ This module handles:
 3. Graph saving and loading
 4. Dataset generation for GNN training
 """
+import os
 import pickle
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 import json
@@ -19,6 +21,69 @@ from sandwich.label_manager import LabelManager
 from log import setup_logger
 
 logger = setup_logger(__name__)
+
+# Default cap on worker processes: one per core, but bounded to keep memory sane
+DEFAULT_MAX_WORKERS = 8
+
+
+def _slot_detail(slot: int, graph: nx.MultiDiGraph) -> Dict[str, Any]:
+    """Build the per-slot statistics entry recorded for the batch summary"""
+    return {
+        'slot': slot,
+        'num_nodes': graph.number_of_nodes(),
+        'num_edges': graph.number_of_edges(),
+        'num_transactions': graph.graph.get('num_transactions_valid', 0),
+        'has_sandwich': graph.graph.get('has_sandwich', False),
+        'num_sandwich_txs': graph.graph.get('num_sandwich_txs', 0)
+    }
+
+
+# ---------------------------------------------------------------------------
+# Worker-process state (set once per process by _init_worker)
+# ---------------------------------------------------------------------------
+_worker_processor: Optional['BatchProcessor'] = None
+_worker_options: Dict[str, Any] = {}
+
+
+def _init_worker(
+    output_dir: str,
+    include_instructions: bool,
+    load_labels: bool,
+    save_graphs: bool,
+    save_format: str
+) -> None:
+    """Create a BatchProcessor inside each worker process"""
+    global _worker_processor, _worker_options
+    _worker_processor = BatchProcessor(output_dir=output_dir)
+    _worker_options = {
+        'include_instructions': include_instructions,
+        'load_labels': load_labels,
+        'save_graphs': save_graphs,
+        'save_format': save_format
+    }
+
+
+def _process_slot_worker(slot: int) -> Dict[str, Any]:
+    """Process one slot in a worker process and return its statistics entry"""
+    processor = _worker_processor
+    options = _worker_options
+
+    result = processor.process_slot(
+        slot,
+        include_instructions=options['include_instructions'],
+        load_labels=options['load_labels']
+    )
+
+    if result is None:
+        return {'slot': slot, 'skipped': True}
+
+    graph, _ = result
+    detail = _slot_detail(slot, graph)
+
+    if options['save_graphs']:
+        processor._save_graph(graph, slot, options['save_format'])
+
+    return detail
 
 
 class BatchProcessor:
@@ -35,6 +100,7 @@ class BatchProcessor:
         self.label_manager = LabelManager()
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.default_workers = max(1, min(os.cpu_count() or 1, DEFAULT_MAX_WORKERS))
 
         logger.info(f"Initialized BatchProcessor with output_dir: {self.output_dir}")
 
@@ -105,7 +171,8 @@ class BatchProcessor:
         include_instructions: bool = True,
         load_labels: bool = True,
         save_graphs: bool = True,
-        save_format: str = 'pickle'
+        save_format: str = 'pickle',
+        workers: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Process a range of slots
@@ -117,6 +184,7 @@ class BatchProcessor:
             load_labels: Whether to load labels
             save_graphs: Whether to save processed graphs
             save_format: 'pickle' or 'json' (pickle recommended for large graphs)
+            workers: Number of parallel worker processes (default: auto, 1 = sequential)
 
         Returns:
             Summary statistics
@@ -139,69 +207,108 @@ class BatchProcessor:
             'slot_details': []
         }
 
-        for slot in range(start_slot, end_slot):
-            result = self.process_slot(slot, include_instructions, load_labels)
-
-            if result is None:
-                stats['skipped'] += 1
-                continue
-
-            graph, labels = result
-            stats['processed'] += 1
-
-            # Update statistics
-            has_sandwich = graph.graph.get('has_sandwich', False)
-            if has_sandwich:
-                stats['with_sandwich'] += 1
-
-            num_sandwich_txs = graph.graph.get('num_sandwich_txs', 0)
-            stats['total_nodes'] += graph.number_of_nodes()
-            stats['total_edges'] += graph.number_of_edges()
-            stats['total_sandwich_txs'] += num_sandwich_txs
-
-            # Slot detail
-            slot_detail = {
-                'slot': slot,
-                'num_nodes': graph.number_of_nodes(),
-                'num_edges': graph.number_of_edges(),
-                'num_transactions': graph.graph.get('num_transactions_valid', 0),
-                'has_sandwich': has_sandwich,
-                'num_sandwich_txs': num_sandwich_txs
-            }
-            stats['slot_details'].append(slot_detail)
-
-            # Save graph
-            if save_graphs:
-                self._save_graph(graph, slot, save_format)
-
-            # Progress log
-            if stats['processed'] % 10 == 0:
-                logger.info(
-                    f"Progress: {stats['processed']}/{stats['total_slots']} slots, "
-                    f"{stats['with_sandwich']} with sandwich"
-                )
-
-            # Free memory
-            del graph
-            del labels
+        self._run_slots(
+            stats,
+            slots=range(start_slot, end_slot),
+            include_instructions=include_instructions,
+            load_labels=load_labels,
+            save_graphs=save_graphs,
+            save_format=save_format,
+            workers=workers
+        )
 
         stats['end_time'] = datetime.now().isoformat()
 
-        logger.info("\n" + "="*70)
-        logger.info("BATCH PROCESSING COMPLETE")
-        logger.info("="*70)
-        logger.info(f"Processed: {stats['processed']}/{stats['total_slots']}")
-        logger.info(f"Skipped: {stats['skipped']}")
-        logger.info(f"With sandwich: {stats['with_sandwich']}")
-        logger.info(f"Total nodes: {stats['total_nodes']}")
-        logger.info(f"Total edges: {stats['total_edges']}")
-        logger.info(f"Total sandwich txs: {stats['total_sandwich_txs']}")
-        logger.info("="*70 + "\n")
-
-        # Save summary
+        self._print_summary(stats)
         self._save_summary(stats)
 
         return stats
+
+    def _run_slots(
+        self,
+        stats: Dict[str, Any],
+        slots: Any,
+        include_instructions: bool,
+        load_labels: bool,
+        save_graphs: bool,
+        save_format: str,
+        workers: Optional[int] = None
+    ) -> None:
+        """Process the given slots sequentially or with a process pool.
+
+        Slots are independent, so each one is handled entirely by a worker
+        (load, build graph, apply labels, save) and only a small statistics
+        dict is returned to the parent process.
+        """
+        slots = list(slots)
+        total = len(slots)
+        if total == 0:
+            return
+
+        workers = workers if workers is not None else self.default_workers
+        workers = max(1, min(workers, total))
+
+        def accumulate(detail: Dict[str, Any]) -> None:
+            done = stats['processed'] + stats['skipped'] + 1
+
+            if detail.get('skipped'):
+                stats['skipped'] += 1
+            else:
+                stats['processed'] += 1
+                if detail['has_sandwich']:
+                    stats['with_sandwich'] += 1
+                stats['total_nodes'] += detail['num_nodes']
+                stats['total_edges'] += detail['num_edges']
+                stats['total_sandwich_txs'] += detail['num_sandwich_txs']
+                stats['slot_details'].append(detail)
+
+            if done % 10 == 0 or done == total:
+                logger.info(
+                    f"Progress: {done}/{total} slots, "
+                    f"{stats['with_sandwich']} with sandwich"
+                )
+
+        if workers == 1:
+            for slot in slots:
+                result = self.process_slot(slot, include_instructions, load_labels)
+                if result is None:
+                    accumulate({'slot': slot, 'skipped': True})
+                    continue
+
+                graph, _ = result
+                detail = _slot_detail(slot, graph)
+                if save_graphs:
+                    self._save_graph(graph, slot, save_format)
+                accumulate(detail)
+                del graph
+            return
+
+        logger.info(f"Using {workers} worker processes")
+        executor = ProcessPoolExecutor(
+            max_workers=workers,
+            initializer=_init_worker,
+            initargs=(str(self.output_dir), include_instructions, load_labels,
+                      save_graphs, save_format)
+        )
+        try:
+            futures = {executor.submit(_process_slot_worker, slot): slot for slot in slots}
+            for future in as_completed(futures):
+                slot = futures[future]
+                try:
+                    detail = future.result()
+                except Exception as e:
+                    logger.error(f"Slot {slot}: worker failed - {e}")
+                    detail = {'slot': slot, 'skipped': True}
+                accumulate(detail)
+        except KeyboardInterrupt:
+            logger.warning("Interrupted, cancelling pending slots...")
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            executor.shutdown(wait=True)
+
+        # Deterministic ordering regardless of completion order
+        stats['slot_details'].sort(key=lambda d: d['slot'])
 
     def process_available_slots(
         self,
@@ -261,55 +368,15 @@ class BatchProcessor:
             'slot_details': []
         }
 
-        for i, slot in enumerate(available_slots):
-            result = self.process_slot(
-                slot,
-                include_instructions=kwargs.get('include_instructions', True),
-                load_labels=kwargs.get('load_labels', True)
-            )
-
-            if result is None:
-                stats['skipped'] += 1
-                continue
-
-            graph, labels = result
-            stats['processed'] += 1
-
-            # Update statistics
-            has_sandwich = graph.graph.get('has_sandwich', False)
-            if has_sandwich:
-                stats['with_sandwich'] += 1
-
-            num_sandwich_txs = graph.graph.get('num_sandwich_txs', 0)
-            stats['total_nodes'] += graph.number_of_nodes()
-            stats['total_edges'] += graph.number_of_edges()
-            stats['total_sandwich_txs'] += num_sandwich_txs
-
-            # Slot detail
-            slot_detail = {
-                'slot': slot,
-                'num_nodes': graph.number_of_nodes(),
-                'num_edges': graph.number_of_edges(),
-                'num_transactions': graph.graph.get('num_transactions_valid', 0),
-                'has_sandwich': has_sandwich,
-                'num_sandwich_txs': num_sandwich_txs
-            }
-            stats['slot_details'].append(slot_detail)
-
-            # Save graph
-            if kwargs.get('save_graphs', True):
-                self._save_graph(graph, slot, kwargs.get('save_format', 'pickle'))
-
-            # Progress log
-            if (i + 1) % 10 == 0:
-                logger.info(
-                    f"Progress: {i+1}/{len(available_slots)} slots, "
-                    f"{stats['with_sandwich']} with sandwich"
-                )
-
-            # Free memory
-            del graph
-            del labels
+        self._run_slots(
+            stats,
+            slots=available_slots,
+            include_instructions=kwargs.get('include_instructions', True),
+            load_labels=kwargs.get('load_labels', True),
+            save_graphs=kwargs.get('save_graphs', True),
+            save_format=kwargs.get('save_format', 'pickle'),
+            workers=kwargs.get('workers')
+        )
 
         stats['end_time'] = datetime.now().isoformat()
 

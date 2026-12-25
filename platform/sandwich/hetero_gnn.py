@@ -156,7 +156,8 @@ class MultiTaskLoss(nn.Module):
         graph_weight=1.0,
         node_weight=1.0,
         graph_class_weights=None,
-        node_class_weights=None
+        node_class_weights=None,
+        node_ohem_neg_ratio=0.0
     ):
         """
         Args:
@@ -164,10 +165,13 @@ class MultiTaskLoss(nn.Module):
             node_weight: Weight for node-level loss
             graph_class_weights: Class weights for graph-level (imbalanced classes)
             node_class_weights: Class weights for node-level (imbalanced classes)
+            node_ohem_neg_ratio: If >0, keep all positive nodes plus this fraction
+                of the hardest negative nodes (OHEM) for the node loss.
         """
         super().__init__()
         self.graph_weight = graph_weight
         self.node_weight = node_weight
+        self.node_ohem_neg_ratio = node_ohem_neg_ratio
 
         # Graph-level loss (binary classification)
         self.graph_loss_fn = nn.CrossEntropyLoss(weight=graph_class_weights)
@@ -193,7 +197,24 @@ class MultiTaskLoss(nn.Module):
         # node_labels == -1 means unlabeled (ignore)
         mask = node_labels != -1
         if mask.sum() > 0:
-            node_loss = self.node_loss_fn(node_logits[mask], node_labels[mask])
+            # Hard-negative mining (OHEM): keep all positives + hardest negativos.
+            if self.node_ohem_neg_ratio > 0 and node_logits.size(1) == 2:
+                idx = mask.nonzero(as_tuple=True)[0]
+                labels_m = node_labels[idx]
+                pos = idx[labels_m == 1]
+                neg = idx[labels_m == 0]
+                if neg.numel() > 0:
+                    k = max(int(neg.numel() * self.node_ohem_neg_ratio), 1)
+                    with torch.no_grad():
+                        pos_prob = node_logits.softmax(dim=1)[:, 1]
+                        k = min(k, neg.numel())
+                        hard = neg[torch.topk(pos_prob[neg], k).indices]
+                    sel = torch.cat([pos, hard])
+                    node_loss = self.node_loss_fn(node_logits[sel], node_labels[sel])
+                else:
+                    node_loss = self.node_loss_fn(node_logits[idx], labels_m)
+            else:
+                node_loss = self.node_loss_fn(node_logits[mask], node_labels[mask])
         else:
             node_loss = torch.tensor(0.0, device=node_logits.device)
 
@@ -203,9 +224,13 @@ class MultiTaskLoss(nn.Module):
         return total_loss, graph_loss, node_loss
 
 
-def compute_metrics(graph_logits, node_logits, graph_labels, node_labels):
+def compute_metrics(graph_logits, node_logits, graph_labels, node_labels,
+                    graph_threshold=0.5, node_threshold=0.5):
     """
     Compute evaluation metrics.
+
+    Thresholds let callers tune the positive-class decision boundary instead of
+    always using argmax@0.5, which is biased to the majority class under imbalance.
 
     Returns:
         metrics: Dict of metric name -> value
@@ -213,7 +238,11 @@ def compute_metrics(graph_logits, node_logits, graph_labels, node_labels):
     metrics = {}
 
     # Graph-level metrics
-    graph_preds = graph_logits.argmax(dim=1)
+    graph_probs = graph_logits.softmax(dim=1)
+    if graph_probs.shape[1] == 2:
+        graph_preds = (graph_probs[:, 1] >= graph_threshold).long()
+    else:
+        graph_preds = graph_logits.argmax(dim=1)
     graph_acc = (graph_preds == graph_labels).float().mean().item()
     metrics['graph_acc'] = graph_acc
 
@@ -230,6 +259,20 @@ def compute_metrics(graph_logits, node_logits, graph_labels, node_labels):
     metrics['graph_recall'] = recall
     metrics['graph_f1'] = f1
 
+    # Graph-level AUC / PR-AUC on the positive class (more informative than accuracy
+    # under 1:5 imbalance)
+    try:
+        import numpy as _np
+        from sklearn.metrics import roc_auc_score, average_precision_score
+        g_prob = graph_logits.softmax(dim=1)[:, 1].detach().cpu().numpy()
+        g_true = graph_labels.detach().cpu().numpy()
+        if len(set(g_true.tolist())) > 1:
+            metrics['graph_auc'] = float(roc_auc_score(g_true, g_prob))
+            metrics['graph_pr_auc'] = float(average_precision_score(g_true, g_prob))
+    except Exception:
+        metrics['graph_auc'] = 0.0
+        metrics['graph_pr_auc'] = 0.0
+
     # Node-level metrics (only on labeled nodes)
     metrics.update({
         'node_acc': 0.0,
@@ -239,30 +282,62 @@ def compute_metrics(graph_logits, node_logits, graph_labels, node_labels):
     })
     mask = node_labels != -1
     if mask.sum() > 0:
-        node_preds = node_logits[mask].argmax(dim=1)
+        num_classes = node_logits.shape[1]
+        if num_classes == 2:
+            node_probs = node_logits[mask].softmax(dim=1)
+            node_preds = (node_probs[:, 1] >= node_threshold).long()
+        else:
+            node_preds = node_logits[mask].argmax(dim=1)
         labeled_node_labels = node_labels[mask]
         metrics['node_acc'] = (node_preds == labeled_node_labels).float().mean().item()
 
-        num_classes = node_logits.shape[1]
-        precisions = []
-        recalls = []
-        f1_scores = []
-
-        for class_id in range(num_classes):
-            tp = ((node_preds == class_id) & (labeled_node_labels == class_id)).sum().item()
-            fp = ((node_preds == class_id) & (labeled_node_labels != class_id)).sum().item()
-            fn = ((node_preds != class_id) & (labeled_node_labels == class_id)).sum().item()
-
+        if num_classes == 2:
+            # Binary: report positive-class (sandwich) metrics, not macro
+            tp = ((node_preds == 1) & (labeled_node_labels == 1)).sum().item()
+            fp = ((node_preds == 1) & (labeled_node_labels == 0)).sum().item()
+            fn = ((node_preds == 0) & (labeled_node_labels == 1)).sum().item()
             precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
             recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
             f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+            metrics['node_precision'] = precision
+            metrics['node_recall'] = recall
+            metrics['node_f1'] = f1
 
-            precisions.append(precision)
-            recalls.append(recall)
-            f1_scores.append(f1)
+            # PR-AUC / AUC over the positive class
+            try:
+                import numpy as np
+                from sklearn.metrics import roc_auc_score, average_precision_score
+                prob = node_logits[mask].softmax(dim=1)[:, 1].detach().cpu().numpy()
+                truth = labeled_node_labels.detach().cpu().numpy()
+                if len(set(truth.tolist())) > 1:
+                    metrics['node_auc'] = float(roc_auc_score(truth, prob))
+                    metrics['node_pr_auc'] = float(average_precision_score(truth, prob))
+                else:
+                    metrics['node_auc'] = 0.0
+                    metrics['node_pr_auc'] = 0.0
+            except Exception:
+                metrics['node_auc'] = 0.0
+                metrics['node_pr_auc'] = 0.0
+        else:
+            precisions = []
+            recalls = []
+            f1_scores = []
 
-        metrics['node_precision'] = sum(precisions) / num_classes
-        metrics['node_recall'] = sum(recalls) / num_classes
-        metrics['node_f1'] = sum(f1_scores) / num_classes
+            for class_id in range(num_classes):
+                tp = ((node_preds == class_id) & (labeled_node_labels == class_id)).sum().item()
+                fp = ((node_preds == class_id) & (labeled_node_labels != class_id)).sum().item()
+                fn = ((node_preds != class_id) & (labeled_node_labels == class_id)).sum().item()
+
+                precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+                recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+                f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
+
+                precisions.append(precision)
+                recalls.append(recall)
+                f1_scores.append(f1)
+
+            metrics['node_precision'] = sum(precisions) / num_classes
+            metrics['node_recall'] = sum(recalls) / num_classes
+            metrics['node_f1'] = sum(f1_scores) / num_classes
 
     return metrics

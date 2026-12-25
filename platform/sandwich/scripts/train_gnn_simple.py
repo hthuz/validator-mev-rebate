@@ -97,6 +97,9 @@ def prepare_batch(batch, device):
 
     if 'transaction' in batch.node_types and 'y' in batch['transaction']:
         node_labels = batch['transaction'].y
+        # Node task is binary (normal vs sandwich); collapse legacy role labels
+        if node_labels.numel() > 0 and int(node_labels.max()) > 1:
+            node_labels = (node_labels > 0).long()
     else:
         node_labels = torch.full(
             (batch['transaction'].x.shape[0],), -1, dtype=torch.long, device=device
@@ -150,7 +153,7 @@ def train_epoch(model, loader, optimizer, criterion, device):
 
 
 @torch.no_grad()
-def evaluate(model, loader, criterion, device):
+def evaluate(model, loader, criterion, device, graph_threshold=0.5, node_threshold=0.5):
     model.eval()
 
     total_loss = 0
@@ -185,9 +188,66 @@ def evaluate(model, loader, criterion, device):
     all_graph_labels = torch.cat(all_graph_labels, dim=0)
     all_node_labels = torch.cat(all_node_labels, dim=0)
 
-    metrics = compute_metrics(all_graph_logits, all_node_logits, all_graph_labels, all_node_labels)
+    metrics = compute_metrics(all_graph_logits, all_node_logits, all_graph_labels,
+                              all_node_labels, graph_threshold, node_threshold)
 
     return avg_loss, avg_graph_loss, avg_node_loss, metrics
+
+
+@torch.no_grad()
+def collect_predictions(model, loader, device):
+    """Collect graph/node probabilities and labels for threshold tuning."""
+    model.eval()
+    g_probs, g_labels, n_probs, n_labels = [], [], [], []
+    for batch in loader:
+        x_dict, edge_index_dict, batch_dict, graph_labels, node_labels = prepare_batch(batch, device)
+        graph_logits, node_logits = model(x_dict, edge_index_dict, batch_dict)
+        g_probs.append(graph_logits.softmax(dim=1)[:, 1].cpu())
+        g_labels.append(graph_labels.cpu())
+        n_probs.append(node_logits.softmax(dim=1)[:, 1].cpu())
+        n_labels.append(((node_labels > 0).long()).cpu())
+    return (torch.cat(g_probs).numpy(), torch.cat(g_labels).numpy(),
+            torch.cat(n_probs).numpy(), torch.cat(n_labels).numpy())
+
+
+def best_threshold(probs, labels, objective='f1', min_recall=0.0):
+    """Choose a decision threshold on validation probabilities.
+
+    objective:
+      - 'f1': maximise positive-class F1 (recall-friendly)
+      - 'fbeta': maximise F0.5 (precision-weighted)
+      - 'precision_at_recall': maximise precision subject to recall >= min_recall
+    """
+    import numpy as np
+    if len(set(labels.tolist())) < 2:
+        return 0.5
+
+    best_t, best_score, best_recall = 0.5, -1.0, -1.0
+    for t in np.linspace(0.05, 0.95, 91):
+        pred = (probs >= t).astype(int)
+        tp = int(((pred == 1) & (labels == 1)).sum())
+        fp = int(((pred == 1) & (labels == 0)).sum())
+        fn = int(((pred == 0) & (labels == 1)).sum())
+        p = tp / (tp + fp) if (tp + fp) else 0.0
+        r = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = 2 * p * r / (p + r) if (p + r) else 0.0
+
+        if objective == 'fbeta':
+            beta2 = 0.25  # beta=0.5
+            score = (1 + beta2) * p * r / (beta2 * p + r) if (beta2 * p + r) else 0.0
+        elif objective == 'precision_at_recall':
+            score = p if r >= min_recall else -1.0
+        else:
+            score = f1
+
+        # Tie-break on recall so we do not give up positives for free
+        if score > best_score or (score == best_score and r > best_recall):
+            best_score, best_t, best_recall = score, t, r
+
+    # Fallback to F1 if the recall constraint is infeasible
+    if objective == 'precision_at_recall' and best_score < 0:
+        return best_threshold(probs, labels, 'f1')
+    return best_t
 
 
 def main():
@@ -205,6 +265,13 @@ def main():
     parser.add_argument('--weight_decay', type=float, default=5e-4)
     parser.add_argument('--graph_weight', type=float, default=3.0)
     parser.add_argument('--node_weight', type=float, default=1.0)
+    parser.add_argument('--node_ohem', type=float, default=0.2,
+                        help='Keep all positives + this fraction of hardest negatives for node loss (0 disables)')
+    parser.add_argument('--node_thr_objective', choices=['f1', 'fbeta', 'precision_at_recall'],
+                        default='precision_at_recall',
+                        help='Validation threshold objective for node head')
+    parser.add_argument('--node_min_recall', type=float, default=0.65,
+                        help='Recall floor when node_thr_objective=precision_at_recall')
     parser.add_argument('--use_focal_loss', action='store_true')
     parser.add_argument('--focal_gamma', type=float, default=2.0)
     parser.add_argument('--pooling', type=str, default='mean',
@@ -230,7 +297,18 @@ def main():
     # Load dataset
     train_data, test_data = load_dataset(args.dataset_dir)
 
+    # Hold out a validation split from train for threshold tuning
+    import random as _random
+    _random.seed(42)
+    _shuffled = train_data[:]
+    _random.shuffle(_shuffled)
+    n_val = max(1, int(0.15 * len(_shuffled)))
+    val_data = _shuffled[:n_val]
+    train_data = _shuffled[n_val:]
+    print(f"Split: {len(train_data)} train / {len(val_data)} val / {len(test_data)} test")
+
     train_loader = DataLoader(train_data, batch_size=args.batch_size, shuffle=True, collate_fn=collate_hetero)
+    val_loader = DataLoader(val_data, batch_size=args.batch_size, shuffle=False, collate_fn=collate_hetero)
     test_loader = DataLoader(test_data, batch_size=args.batch_size, shuffle=False, collate_fn=collate_hetero)
 
     # Get metadata
@@ -253,18 +331,18 @@ def main():
 
     print(f"\nTrain set distribution: {num_has_sandwich} pos, {num_no_sandwich} neg (1:{num_no_sandwich/num_has_sandwich:.1f})")
 
-    if args.use_focal_loss:
-        graph_class_weights = torch.tensor([1.0, 2.0], device=device)
-    else:
-        graph_class_weights = torch.tensor([
-            1.0 / num_no_sandwich if num_no_sandwich > 0 else 1.0,
-            1.0 / num_has_sandwich if num_has_sandwich > 0 else 1.0
-        ], device=device)
-        graph_class_weights = graph_class_weights / graph_class_weights.sum() * 2
+    # Class weights (sqrt-inverse: gentler than inverse-frequency, avoids the model
+    # collapsing to "predict minority everywhere" when positive signal is weak)
+    def balanced_weights(counts, power=0.5):
+        weights = [1.0 / (c ** power) if c > 0 else 1.0 for c in counts]
+        mean_w = sum(weights) / len(weights)
+        return torch.tensor([w / mean_w for w in weights], device=device, dtype=torch.float)
 
-    print(f"Graph class weights: {graph_class_weights.tolist()}")
+    # Graph weights: inverse-frequency (stronger, graph task is 1:6)
+    graph_class_weights = balanced_weights([num_no_sandwich, num_has_sandwich], power=1.0)
+    print(f"Graph class weights: {[round(w, 3) for w in graph_class_weights.tolist()]}")
 
-    # Node weights
+    # Node weights (binary: normal vs sandwich)
     node_labels = []
     for data in train_data:
         if 'transaction' in data.node_types and hasattr(data['transaction'], 'y'):
@@ -272,16 +350,15 @@ def main():
             node_labels.extend(labels[labels != -1].tolist())
 
     if len(node_labels) > 0:
-        node_class_counts = [node_labels.count(i) for i in range(4)]
-        if args.use_focal_loss:
-            node_class_weights = torch.tensor([1.0, 3.0, 2.0, 3.0], device=device)
-        else:
-            node_class_weights = torch.tensor([
-                1.0 / count if count > 0 else 1.0 for count in node_class_counts
-            ], device=device)
-            node_class_weights = node_class_weights / node_class_weights.sum() * 4
-        print(f"Node class weights: {node_class_weights.tolist()}")
+        # Collapse to binary (normal=0, sandwich=1) even for legacy role labels
+        node_labels = [1 if v > 0 else 0 for v in node_labels]
+        num_node_classes = 2
+        node_class_counts = [node_labels.count(i) for i in range(num_node_classes)]
+        node_class_weights = balanced_weights(node_class_counts)
+        print(f"Node class counts: {node_class_counts}")
+        print(f"Node class weights: {[round(w, 3) for w in node_class_weights.tolist()]}")
     else:
+        num_node_classes = 2
         node_class_weights = None
 
     # Model
@@ -315,7 +392,8 @@ def main():
             graph_weight=args.graph_weight,
             node_weight=args.node_weight,
             graph_class_weights=graph_class_weights,
-            node_class_weights=node_class_weights
+            node_class_weights=node_class_weights,
+            node_ohem_neg_ratio=args.node_ohem
         )
 
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
@@ -325,7 +403,7 @@ def main():
     print("=" * 80)
 
     history = []
-    best_train_f1 = 0
+    best_train_f1 = -1.0
     best_epoch = 0
 
     for epoch in range(1, args.epochs + 1):
@@ -344,11 +422,14 @@ def main():
         print(f"    Precision: {train_metrics['graph_precision']:.3f}")
         print(f"    Recall:    {train_metrics['graph_recall']:.3f}")
         print(f"    F1 Score:  {train_metrics['graph_f1']:.3f}")
-        print("  Node-level (transaction classification):")
+        print("  Node-level (sandwich transaction classification):")
         print(f"    Accuracy:        {train_metrics['node_acc']:.3f}")
-        print(f"    Macro Precision: {train_metrics['node_precision']:.3f}")
-        print(f"    Macro Recall:    {train_metrics['node_recall']:.3f}")
-        print(f"    Macro F1 Score:  {train_metrics['node_f1']:.3f}")
+        print(f"    Precision:       {train_metrics['node_precision']:.3f}")
+        print(f"    Recall:          {train_metrics['node_recall']:.3f}")
+        print(f"    F1 Score:        {train_metrics['node_f1']:.3f}")
+        if 'node_pr_auc' in train_metrics:
+            print(f"    PR-AUC:          {train_metrics['node_pr_auc']:.3f}")
+            print(f"    ROC-AUC:         {train_metrics['node_auc']:.3f}")
 
         history.append({
             'epoch': epoch,
@@ -383,22 +464,44 @@ def main():
     checkpoint = torch.load(output_dir / 'best_model.pt', weights_only=False)
     model.load_state_dict(checkpoint['model_state_dict'])
 
+    # Tune thresholds on validation set (argmax@0.5 is biased to the majority class)
+    g_val_prob, g_val_lab, n_val_prob, n_val_lab = collect_predictions(model, val_loader, device)
+    graph_thr = best_threshold(g_val_prob, g_val_lab)
+    node_thr = best_threshold(n_val_prob, n_val_lab, args.node_thr_objective, args.node_min_recall)
+    print(f"\nTuned thresholds on val: graph={graph_thr:.2f}, node={node_thr:.2f} "
+          f"(node objective={args.node_thr_objective}, min_recall={args.node_min_recall})")
+
+    # Report the chosen node operating point on validation
+    _pred = (n_val_prob >= node_thr).astype(int)
+    _tp = int(((_pred == 1) & (n_val_lab == 1)).sum())
+    _fp = int(((_pred == 1) & (n_val_lab == 0)).sum())
+    _fn = int(((_pred == 0) & (n_val_lab == 1)).sum())
+    _p = _tp / (_tp + _fp) if (_tp + _fp) else 0.0
+    _r = _tp / (_tp + _fn) if (_tp + _fn) else 0.0
+    print(f"Val node operating point: precision={_p:.3f}, recall={_r:.3f}")
+
     test_loss, test_graph_loss, test_node_loss, test_metrics = evaluate(
-        model, test_loader, criterion, device
+        model, test_loader, criterion, device, graph_thr, node_thr
     )
 
     print(f"Test Loss: Total={test_loss:.4f}, Graph={test_graph_loss:.4f}, Node={test_node_loss:.4f}")
-    print("Test Results:")
+    print(f"Test Results (threshold graph={graph_thr:.2f}, node={node_thr:.2f}):")
     print("  Graph-level (sandwich detection):")
     print(f"    Accuracy:  {test_metrics['graph_acc']:.3f}")
     print(f"    Precision: {test_metrics['graph_precision']:.3f}")
     print(f"    Recall:    {test_metrics['graph_recall']:.3f}")
     print(f"    F1 Score:  {test_metrics['graph_f1']:.3f}")
-    print("  Node-level (transaction classification):")
+    if 'graph_pr_auc' in test_metrics:
+        print(f"    PR-AUC:    {test_metrics['graph_pr_auc']:.3f}")
+        print(f"    ROC-AUC:   {test_metrics['graph_auc']:.3f}")
+    print("  Node-level (sandwich transaction classification):")
     print(f"    Accuracy:        {test_metrics['node_acc']:.3f}")
-    print(f"    Macro Precision: {test_metrics['node_precision']:.3f}")
-    print(f"    Macro Recall:    {test_metrics['node_recall']:.3f}")
-    print(f"    Macro F1 Score:  {test_metrics['node_f1']:.3f}")
+    print(f"    Precision:       {test_metrics['node_precision']:.3f}")
+    print(f"    Recall:          {test_metrics['node_recall']:.3f}")
+    print(f"    F1 Score:        {test_metrics['node_f1']:.3f}")
+    if 'node_pr_auc' in test_metrics:
+        print(f"    PR-AUC:          {test_metrics['node_pr_auc']:.3f}")
+        print(f"    ROC-AUC:         {test_metrics['node_auc']:.3f}")
 
     with open(output_dir / 'test_results.json', 'w') as f:
         json.dump(test_metrics, f, indent=2)
