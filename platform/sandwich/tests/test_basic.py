@@ -220,6 +220,29 @@ def test_graph_inspect():
     print("  ✓ Graph inspect reports structure and labels")
 
 
+def test_metrics_confusion():
+    """Test confusion-matrix counts reported by compute_metrics"""
+    import torch
+
+    from sandwich.models.metrics import compute_metrics
+
+    graph_logits = torch.tensor([[2.0, -1.0], [-1.0, 2.0], [-1.0, 2.0], [2.0, -1.0]])
+    graph_labels = torch.tensor([0, 1, 0, 1])
+    node_logits = torch.tensor([[-1.0, 2.0], [2.0, -1.0], [-1.0, 2.0]])
+    node_labels = torch.tensor([1, 0, 1])
+
+    metrics = compute_metrics(graph_logits, node_logits, graph_labels, node_labels)
+
+    assert (metrics['graph_tp'], metrics['graph_fp'],
+            metrics['graph_tn'], metrics['graph_fn']) == (1, 1, 1, 1)
+    assert abs(metrics['graph_acc'] - 0.5) < 1e-6
+
+    assert (metrics['node_tp'], metrics['node_fp'],
+            metrics['node_tn'], metrics['node_fn']) == (2, 0, 1, 0)
+    assert abs(metrics['node_acc'] - 1.0) < 1e-6
+    print("  ✓ Confusion-matrix counts are correct")
+
+
 def main():
     """Run all tests"""
     print("\n" + "="*60)
@@ -234,6 +257,7 @@ def main():
         test_cli()
         test_case_pipeline()
         test_graph_inspect()
+        test_metrics_confusion()
 
         print("\n" + "="*60)
         print("✓ ALL TESTS PASSED")

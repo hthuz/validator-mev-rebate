@@ -21,6 +21,7 @@ def compute_metrics(
     tp = ((graph_preds == 1) & (graph_labels == 1)).sum().item()
     fp = ((graph_preds == 1) & (graph_labels == 0)).sum().item()
     fn = ((graph_preds == 0) & (graph_labels == 1)).sum().item()
+    tn = ((graph_preds == 0) & (graph_labels == 0)).sum().item()
     precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
     recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     metrics["graph_precision"] = precision
@@ -28,6 +29,10 @@ def compute_metrics(
     metrics["graph_f1"] = (
         2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
     )
+    metrics["graph_tp"] = tp
+    metrics["graph_fp"] = fp
+    metrics["graph_tn"] = tn
+    metrics["graph_fn"] = fn
 
     try:
         from sklearn.metrics import average_precision_score, roc_auc_score
@@ -46,6 +51,10 @@ def compute_metrics(
         "node_precision": 0.0,
         "node_recall": 0.0,
         "node_f1": 0.0,
+        "node_tp": 0,
+        "node_fp": 0,
+        "node_tn": 0,
+        "node_fn": 0,
     })
     mask = node_labels != -1
     if mask.sum() == 0:
@@ -64,6 +73,7 @@ def compute_metrics(
         tp = ((node_preds == 1) & (labeled_node_labels == 1)).sum().item()
         fp = ((node_preds == 1) & (labeled_node_labels == 0)).sum().item()
         fn = ((node_preds == 0) & (labeled_node_labels == 1)).sum().item()
+        tn = ((node_preds == 0) & (labeled_node_labels == 0)).sum().item()
         precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
         recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
         metrics["node_precision"] = precision
@@ -71,6 +81,10 @@ def compute_metrics(
         metrics["node_f1"] = (
             2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
         )
+        metrics["node_tp"] = tp
+        metrics["node_fp"] = fp
+        metrics["node_tn"] = tn
+        metrics["node_fn"] = fn
 
         try:
             from sklearn.metrics import average_precision_score, roc_auc_score

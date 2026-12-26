@@ -198,6 +198,18 @@ def best_threshold(probs, labels, objective='f1', min_recall=0.0):
     return best_t
 
 
+def print_confusion_matrix(metrics, prefix, threshold):
+    """打印二分类混淆矩阵。"""
+    tp = metrics.get(f'{prefix}_tp', 0)
+    fp = metrics.get(f'{prefix}_fp', 0)
+    tn = metrics.get(f'{prefix}_tn', 0)
+    fn = metrics.get(f'{prefix}_fn', 0)
+    print(f"    Threshold: {threshold:.2f} (samples: {tp + fp + tn + fn})")
+    print("                pred=1     pred=0")
+    print(f"    true=1      {tp:>6}     {fn:>6}")
+    print(f"    true=0      {fp:>6}     {tn:>6}")
+
+
 def train_gnn(args):
     """Train and evaluate a GNN using an argparse-compatible configuration."""
     output_dir = Path(args.output_dir)
@@ -343,11 +355,15 @@ def train_gnn(args):
         print(f"    Precision: {train_metrics['graph_precision']:.3f}")
         print(f"    Recall:    {train_metrics['graph_recall']:.3f}")
         print(f"    F1 Score:  {train_metrics['graph_f1']:.3f}")
+        print(f"    Confusion: TP={train_metrics['graph_tp']} FP={train_metrics['graph_fp']} "
+              f"TN={train_metrics['graph_tn']} FN={train_metrics['graph_fn']}")
         print("  Node-level (sandwich transaction classification):")
         print(f"    Accuracy:        {train_metrics['node_acc']:.3f}")
         print(f"    Precision:       {train_metrics['node_precision']:.3f}")
         print(f"    Recall:          {train_metrics['node_recall']:.3f}")
         print(f"    F1 Score:        {train_metrics['node_f1']:.3f}")
+        print(f"    Confusion:       TP={train_metrics['node_tp']} FP={train_metrics['node_fp']} "
+              f"TN={train_metrics['node_tn']} FN={train_metrics['node_fn']}")
         if 'node_pr_auc' in train_metrics:
             print(f"    PR-AUC:          {train_metrics['node_pr_auc']:.3f}")
             print(f"    ROC-AUC:         {train_metrics['node_auc']:.3f}")
@@ -415,6 +431,8 @@ def train_gnn(args):
     print(f"    Precision: {test_metrics['graph_precision']:.3f}")
     print(f"    Recall:    {test_metrics['graph_recall']:.3f}")
     print(f"    F1 Score:  {test_metrics['graph_f1']:.3f}")
+    print(f"    Confusion: TP={test_metrics['graph_tp']} FP={test_metrics['graph_fp']} "
+          f"TN={test_metrics['graph_tn']} FN={test_metrics['graph_fn']}")
     if 'graph_pr_auc' in test_metrics:
         print(f"    PR-AUC:    {test_metrics['graph_pr_auc']:.3f}")
         print(f"    ROC-AUC:   {test_metrics['graph_auc']:.3f}")
@@ -423,9 +441,16 @@ def train_gnn(args):
     print(f"    Precision:       {test_metrics['node_precision']:.3f}")
     print(f"    Recall:          {test_metrics['node_recall']:.3f}")
     print(f"    F1 Score:        {test_metrics['node_f1']:.3f}")
+    print(f"    Confusion:       TP={test_metrics['node_tp']} FP={test_metrics['node_fp']} "
+          f"TN={test_metrics['node_tn']} FN={test_metrics['node_fn']}")
     if 'node_pr_auc' in test_metrics:
         print(f"    PR-AUC:          {test_metrics['node_pr_auc']:.3f}")
         print(f"    ROC-AUC:         {test_metrics['node_auc']:.3f}")
+
+    print("\n  Graph-level Confusion Matrix:")
+    print_confusion_matrix(test_metrics, 'graph', graph_thr)
+    print("\n  Node-level Confusion Matrix:")
+    print_confusion_matrix(test_metrics, 'node', node_thr)
 
     # Persist the tuned thresholds so evaluate predict can reuse the same operating point
     test_metrics['graph_threshold'] = graph_thr
