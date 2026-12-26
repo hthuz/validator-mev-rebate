@@ -84,17 +84,19 @@ def main():
 
     n_prec, n_rec, n_f1 = _prf(node_tp, node_fp, node_fn)
     g_prec, g_rec, g_f1 = _prf(graph_tp, graph_fp, graph_fn)
+    n_acc = (node_tp + node_tn) / (node_tp + node_fp + node_fn + node_tn)
+    g_acc = (graph_tp + graph_tn) / (graph_tp + graph_fp + graph_fn + graph_tn)
 
     print(f"Graphs evaluated: {len(files)}")
     print(f"Flagged transactions: {flagged_tx_total}")
     print()
     print("Node-level (sandwich transaction):")
     print(f"  TP={node_tp} FP={node_fp} FN={node_fn} TN={node_tn}")
-    print(f"  Precision={n_prec:.3f} Recall={n_rec:.3f} F1={n_f1:.3f}")
+    print(f"  Accuracy={n_acc:.4f} Precision={n_prec:.3f} Recall={n_rec:.3f} F1={n_f1:.3f}")
     print()
     print("Graph-level (slot contains sandwich):")
     print(f"  TP={graph_tp} FP={graph_fp} FN={graph_fn} TN={graph_tn}")
-    print(f"  Precision={g_prec:.3f} Recall={g_rec:.3f} F1={g_f1:.3f}")
+    print(f"  Accuracy={g_acc:.4f} Precision={g_prec:.3f} Recall={g_rec:.3f} F1={g_f1:.3f}")
 
     if args.output:
         os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
