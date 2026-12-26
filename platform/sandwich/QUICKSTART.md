@@ -1,245 +1,223 @@
-# Sandwich Attack Detection - 快速开始
+# Sandwich 检测快速开始
 
-基于GNN的Solana区块链sandwich攻击检测系统。
+本文所有命令均在 `platform/` 目录执行。统一入口为：
 
----
+```bash
+uv run python -m sandwich.cli <命令组> <子命令> [参数]
+```
 
-## 📦 安装
+## 1. 安装与配置
 
 ```bash
 cd platform
 uv sync
 ```
 
-**依赖**:
-- Python 3.12
-- PyTorch 2.3.0
-- PyTorch Geometric 2.5.3
-- NetworkX, Pandas, ClickHouse
-
----
-
-## 🚀 快速使用
-
-### 1. 完整Pipeline（推荐）
-
-从原始数据到训练模型的完整流程：
+在 `platform/.env` 中配置本地区块和 ClickHouse：
 
 ```bash
-# Step 1: 批量处理slot，生成图数据 + 加载标签
-uv run python sandwich/scripts/batch_process.py --max-slots 100
-
-# Step 2: 转换为PyG格式
-uv run python sandwich/scripts/convert_to_pyg_simple.py \
-    --graph-dir output/graphs \
-    --output output/pyg_dataset
-
-# Step 3: 创建平衡数据集（负样本下采样）
-uv run python sandwich/scripts/create_balanced_dataset.py \
-    --dataset_dir output/pyg_dataset \
-    --output_dir output/pyg_dataset_balanced \
-    --ratio 2.0
-
-# Step 4: 训练GNN模型（Focal Loss）
-uv run python sandwich/scripts/train_gnn_simple.py \
-    --dataset_dir output/pyg_dataset \
-    --use_focal_loss \
-    --epochs 30
-    
-    
-uv run python sandwich/scripts/train_gnn_simple.py \
-	--model mlp \
-    --dataset_dir output/pyg_dataset \
-    --use_focal_loss \
-    --epochs 30    
-    
-uv run python sandwich/scripts/analyze_dataset.py --dataset_dir output/pyg_dataset                       
-    --output_dir output/dataset_analysis
-```
-
-**输出**:
-- 图数据: `output/graphs_100_with_instructions/` (29MB)
-- PyG数据集: `output/pyg_dataset/` (7.1MB, Train 80% / Test 20%)
-- 平衡数据集: `output/pyg_dataset_balanced/` (4.5MB, 负样本下采样)
-- 训练模型: `output/gnn_models_simple/best_model.pt` (750KB)
-
----
-
-## 📊 性能指标
-
-**当前版本** (95图, 15正样本):
-
-- **F1 Score**: 66.7%
-- **Precision**: 66.7%
-- **Recall**: 66.7%
-- **训练时间**: 1.5秒 (30 epochs, CPU)
-
----
-
-## 🛠️ 核心命令
-
-### 数据处理
-
-```bash
-# 批量处理（带标签）
-uv run python sandwich/scripts/batch_process.py \
-    --max-slots 100 \
-    --include-instructions
-
-# 单个slot图构建（调试用）
-uv run python sandwich/scripts/build_slot_graph.py \
-    --slot 345600001 \
-    --include-instructions
-```
-
-### 模型训练
-
-```bash
-# 推荐：平衡数据集 + Focal Loss
-uv run python sandwich/scripts/train_gnn_simple.py \
-    --dataset_dir output/pyg_dataset_balanced \
-    --use_focal_loss \
-    --focal_gamma 2.0 \
-    --epochs 30
-
-# Baseline（对比用）
-uv run python sandwich/scripts/train_gnn.py \
-    --dataset_dir output/pyg_dataset \
-    --epochs 20
-```
-
-**关键参数**:
-- `--use_focal_loss`: 启用Focal Loss
-- `--focal_gamma`: 聚焦参数（默认2.0）
-- `--graph_weight`: 图级别损失权重（默认3.0）
-- `--ratio`: 负样本比例（默认2.0 = 1:2）
-
-### 模型推理
-
-```python
-import torch
-from sandwich.hetero_gnn import HeteroGNN
-
-# 加载模型
-checkpoint = torch.load('output/gnn_models_simple/best_model.pt', 
-                        weights_only=False)
-model = HeteroGNN(...)
-model.load_state_dict(checkpoint['model_state_dict'])
-model.eval()
-
-# 推理
-with torch.no_grad():
-    graph_logits, node_logits = model(x_dict, edge_index_dict, batch_dict)
-    has_sandwich = graph_logits.argmax(dim=1).item()  # 0 or 1
-```
-
----
-
-## 📁 项目结构
-
-```
-sandwich/
-├── data_loader.py              # Parquet数据加载
-├── transaction_parser.py       # 交易解析
-├── graph_builder.py            # 单交易图构建
-├── slot_graph_builder.py       # Slot级图合并
-├── label_manager.py            # ClickHouse标签加载
-├── batch_processor.py          # 批量处理
-├── graph_converter.py          # NetworkX → PyG转换
-├── hetero_gnn.py               # GNN模型
-├── focal_loss.py               # Focal Loss
-├── visualizer.py               # 图可视化
-│
-├── scripts/
-│   ├── batch_process.py                # 批量处理入口 ⭐
-│   ├── convert_to_pyg_simple.py        # PyG转换入口 ⭐
-│   ├── create_balanced_dataset.py      # 数据平衡工具 ⭐
-│   ├── train_gnn_simple.py             # 训练入口（推荐）⭐
-│   ├── train_gnn.py                    # Baseline训练
-│   ├── build_slot_graph.py             # 单slot构建
-│   ├── demo.py                         # 快速演示
-│   └── test_pipeline.py                # 基础测试
-│
-└── docx/
-    ├── phase1-4_*.md           # 各阶段技术文档
-    └── project_summary.md      # 项目总结
-```
-
----
-
-## 🔧 配置
-
-在 `.env` 中设置：
-
-```bash
-# Parquet数据路径
-SANDWICH_BLOCK_PATH=/path/to/blocks
-
-# ClickHouse连接
+SANDWICH_BLOCK_PATH=/absolute/path/to/blocks
 CLICKHOUSE_HOST=localhost
 CLICKHOUSE_PORT=9000
-CLICKHOUSE_DATABASE=solana
+CLICKHOUSE_UESR=sol
+CLICKHOUSE_PASSWORD=sol
+CLICKHOUSE_DBNAME=solwich
 ```
 
----
+`CLICKHOUSE_UESR` 是当前配置代码使用的变量名。需要下载新区块时，还可设置 `SOLANA_RPC_URL`；未设置时 `collect blocks` 使用 Solana 公共 RPC。
 
-## 📖 技术文档
+## 2. 完整模型链路
 
-- **Phase 1**: Slot级图合并 → `docx/slot_graph_merging.md`
-- **Phase 2**: 批量处理+标签集成 → `docx/phase2_complete.md`
-- **Phase 3**: PyG转换 → `docx/phase3_complete.md`
-- **Phase 4**: GNN模型+优化 → `docx/phase4_final_results.md`
-- **完整总结**: `docx/project_summary.md`
-
----
-
-## 💡 改进建议
-
-**短期**（无需更多数据）:
-- 调整超参数（hidden_dim, num_layers, dropout）
-- 尝试其他GNN层（GAT, GIN）
-- 图数据增强（edge/node dropout）
-
-**中期**（需要更多数据）:
-- 收集1000+ labeled slots
-- Hard negative mining
-- 集成学习
-
-**长期**（生产部署）:
-- 实时推理服务
-- 模型监控和更新
-- 可视化dashboard
-
----
-
-## ⚠️ 注意事项
-
-1. **数据集小**: 当前95图，性能受限。推荐收集更多数据。
-2. **类别不平衡**: 使用负样本下采样+Focal Loss缓解。
-3. **CPU训练**: 轻量级模型设计，适合CPU但性能有限。
-4. **标签质量**: 依赖ClickHouse标签准确性。
-
----
-
-## 📞 核心命令速查
+### Step 1：从本地 Parquet 构建 Slot 图
 
 ```bash
-# 完整流程（一键执行）
-bash << 'EOF'
-uv run python sandwich/scripts/batch_process.py --max-slots 100
-uv run python sandwich/scripts/convert_to_pyg_simple.py
-uv run python sandwich/scripts/create_balanced_dataset.py --ratio 2.0
-uv run python sandwich/scripts/train_gnn_simple.py \
-    --dataset_dir output/pyg_dataset_balanced \
-    --use_focal_loss --epochs 30
-EOF
-
-# 查看结果
-cat output/gnn_models_simple/test_results.json
+uv run python -m sandwich.cli collect graphs \
+    --max-slots 100 \
+    --output output/graphs
 ```
 
----
+该步骤读取 `SANDWICH_BLOCK_PATH` 下可用的 `block_<slot>.parquet`，解析交易、合并 Slot 图、加载 ClickHouse 标签并保存图。默认包含指令节点；可用 `--no-instructions` 加快处理。没有标签服务时，仅调试图构建可添加 `--no-labels`，但生成的数据不能直接用于有监督训练。
 
-**版本**: Phase 4 Final  
-**性能**: F1=66.7%, Precision=66.7%, Recall=66.7%  
-**状态**: ✅ 生产就绪
+如需先通过 RPC 下载区块：
+
+```bash
+uv run python -m sandwich.cli collect blocks \
+    --start 345600001 \
+    --end 345600100 \
+    --output data
+```
+
+下载命令的 `--end` 包含在范围内；图处理命令的 `--end` 不包含在范围内。
+
+### Step 2：转换为 PyG 数据集
+
+```bash
+uv run python -m sandwich.cli transform pyg \
+    --graph-dir output/graphs \
+    --output output/pyg_dataset \
+    --train-ratio 0.8 \
+    --test-ratio 0.2
+```
+
+### Step 3：负样本下采样
+
+```bash
+uv run python -m sandwich.cli transform balance \
+    --dataset-dir output/pyg_dataset \
+    --output-dir output/pyg_dataset_balanced \
+    --ratio 2.0
+```
+
+`--ratio 2.0` 表示每个正样本最多保留两个负样本。训练集和测试集分别处理，原始划分不变。
+
+### Step 4：训练并测试 GNN
+
+```bash
+uv run python -m sandwich.cli train gnn \
+    --model-type graphsage \
+    --dataset-dir output/pyg_dataset_balanced \
+    --use-focal-loss \
+    --focal-gamma 2.0 \
+    --epochs 30 \
+    --output-dir output/gnn_models_simple
+```
+
+训练过程会从原训练集再划出验证集，用于选择图级和节点级阈值。数据量应足以让训练、验证和测试划分均非空，且验证后的训练集应同时包含正负图样本。
+
+输出包括：
+
+- `output/graphs/slot_<slot>.pkl`：NetworkX Slot 图
+- `output/pyg_dataset/processed/`：PyG 图和 `split.json`
+- `output/pyg_dataset_balanced/processed/`：平衡后的 PyG 数据与划分
+- `output/gnn_models_simple/best_model.pt`：最佳 checkpoint
+- `output/gnn_models_simple/history.json`：训练历史
+- `output/gnn_models_simple/test_results.json`：测试指标
+
+## 3. 可视化与评估
+
+```bash
+# 训练 Loss、指标和耗时曲线
+uv run python -m sandwich.cli visualize history \
+    --history output/gnn_models_simple/history.json \
+    --output-dir output/training_plots
+
+# 类别分布、特征区分度和图复杂度
+uv run python -m sandwich.cli visualize dataset \
+    --dataset-dir output/pyg_dataset_balanced \
+    --output-dir output/dataset_analysis
+
+# 单笔交易图；--parquet 也接受 SANDWICH_BLOCK_PATH 下的文件名
+uv run python -m sandwich.cli visualize transaction \
+    --parquet block_346464000.parquet \
+    --signature <transaction_signature> \
+    --output output/transaction.png
+
+# Slot 中前 10 笔交易的子图
+uv run python -m sandwich.cli visualize slot \
+    --slot 345600001 \
+    --start-index 0 \
+    --end-index 10 \
+    --output output/slot.png
+
+# 启发式基线
+uv run python -m sandwich.cli evaluate heuristic \
+    --graph-dir output/graphs \
+    --output output/heuristic_predictions.json
+
+# 检查 GNN 检出、但 ClickHouse 标签和启发式均未覆盖的交易
+uv run python -m sandwich.cli evaluate inspect \
+    --model-dir output/gnn_models_simple \
+    --dataset-dir output/pyg_dataset_balanced \
+    --graph-dir output/graphs \
+    --heuristic-json output/heuristic_predictions.json
+```
+
+## 4. 其他训练与转换命令
+
+```bash
+# MLP baseline；也可选 gcn、gat、gin
+uv run python -m sandwich.cli train gnn \
+    --model-type mlp \
+    --dataset-dir output/pyg_dataset_balanced \
+    --epochs 30 \
+    --output-dir output/mlp_model
+
+# 传统机器学习：random_forest、xgboost、lightgbm、logistic、svm
+uv run python -m sandwich.cli train ml \
+    --model-type random_forest \
+    --dataset-dir output/pyg_dataset_balanced \
+    --output-dir output/traditional_ml/random_forest
+
+# 多模型对比
+uv run python -m sandwich.cli evaluate models \
+    --models graphsage mlp random_forest \
+    --dataset-dir output/pyg_dataset_balanced \
+    --epochs 30 \
+    --use-focal-loss
+
+# 生成难样本数据集
+uv run python -m sandwich.cli transform hard \
+    --dataset-dir output/pyg_dataset \
+    --output-dir output/pyg_dataset_hard \
+    --strategy feature_masking
+
+# 检查标签和图节点映射
+uv run python -m sandwich.cli collect labels \
+    --start 345600001 \
+    --max-slots 5
+```
+
+## 5. 命令速查
+
+| 命令组 | 子命令 | 职责 |
+|---|---|---|
+| `collect` | `blocks` | RPC 下载区块 Parquet |
+| `collect` | `graphs` | 本地交易解析、Slot 图生成与标签集成 |
+| `collect` | `labels` | 检查标签及图节点映射 |
+| `transform` | `pyg` | NetworkX 转 PyG 并划分数据集 |
+| `transform` | `balance` | 负样本下采样 |
+| `transform` | `hard` | 生成难样本数据集 |
+| `train` | `gnn` | 训练、验证阈值并测试 GNN/MLP |
+| `train` | `ml` | 训练并测试传统机器学习模型 |
+| `visualize` | `transaction` / `slot` | 交易图和 Slot 图 |
+| `visualize` | `history` / `dataset` | 训练曲线和数据集分析图 |
+| `evaluate` | `heuristic` | 启发式基线评估 |
+| `evaluate` | `models` / `inspect` | 模型对比与候选交易检查 |
+
+查看完整参数：
+
+```bash
+uv run python -m sandwich.cli --help
+uv run python -m sandwich.cli train gnn --help
+```
+
+## 6. 代码结构与测试
+
+```text
+sandwich/
+├── cli.py                 # 统一入口
+├── commands/              # 五组命令的参数与分发
+├── data/                  # 区块、标签、批处理、PyG 转换与采样
+├── parsing/               # 交易、转账、指令、IDL 解析
+│   └── idls/              # 官方 IDL JSON
+├── graphs/                # 交易图、Slot 图与图转换器
+├── models/                # GNN、传统模型、启发式、损失与训练
+├── evaluation/            # 基线评估、模型对比和候选检查
+├── visualization/         # 图、训练历史与数据集可视化
+└── tests/                 # 单元测试
+```
+
+```bash
+uv run pytest sandwich/tests -q
+```
+
+常用 Python API：
+
+```python
+from sandwich.data.loader import TransactionDataLoader
+from sandwich.parsing.transaction import TransactionParser
+from sandwich.graphs.transaction import TransactionGraphBuilder
+from sandwich.graphs.converter import GraphConverter
+from sandwich.models.gnn import create_model
+from sandwich.visualization.graph import GraphVisualizer
+```

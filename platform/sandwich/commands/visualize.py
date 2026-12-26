@@ -1,0 +1,115 @@
+"""交易图、Slot 图、训练历史与数据集分析命令。"""
+
+from pathlib import Path
+
+
+def _add_graph_options(parser):
+    parser.add_argument("--output", help="输出 PNG 路径")
+    parser.add_argument("--layout", choices=["spring", "circular", "hierarchical"], default="spring")
+    parser.add_argument("--node-size", type=int, default=800)
+    parser.add_argument("--font-size", type=int, default=8)
+    parser.add_argument("--no-labels", action="store_true", help="隐藏节点和边标签")
+
+
+def register(subparsers):
+    parser = subparsers.add_parser("visualize", help="可视化交易、Slot、训练历史或数据集")
+    actions = parser.add_subparsers(dest="action", required=True)
+
+    transaction = actions.add_parser("transaction", help="可视化单笔交易图")
+    transaction.add_argument("--parquet", required=True,
+                             help="Parquet 路径或 SANDWICH_BLOCK_PATH 下的文件名")
+    transaction.add_argument("--signature", required=True, help="交易签名")
+    _add_graph_options(transaction)
+    transaction.set_defaults(handler=run_transaction)
+
+    slot = actions.add_parser("slot", help="可视化 Slot 内的交易子图")
+    slot.add_argument("--slot", type=int, required=True)
+    slot.add_argument("--start-index", type=int, default=0, help="起始交易下标（包含）")
+    slot.add_argument("--end-index", type=int, default=10, help="结束交易下标（不包含）")
+    slot.add_argument("--no-instructions", dest="include_instructions", action="store_false")
+    slot.set_defaults(include_instructions=True)
+    _add_graph_options(slot)
+    slot.set_defaults(handler=run_slot)
+
+    history = actions.add_parser("history", help="绘制 GNN 训练 Loss、指标和耗时曲线")
+    history.add_argument("--history", type=Path,
+                         default=Path("output/gnn_models_simple/history.json"))
+    history.add_argument("--output-dir", type=Path, default=Path("output/training_plots"))
+    history.add_argument("--prefix", default="training")
+    history.set_defaults(handler=run_history)
+
+    dataset = actions.add_parser("dataset", help="分析类别、特征区分度与图复杂度并绘图")
+    dataset.add_argument("--dataset-dir", required=True)
+    dataset.add_argument("--output-dir", default="output/dataset_analysis")
+    dataset.set_defaults(handler=run_dataset)
+
+
+def _resolve_parquet(parquet):
+    path = Path(parquet)
+    return str(path.resolve()) if path.exists() else parquet
+
+
+def _draw(graph, args, default_output):
+    from sandwich.visualization.graph import GraphVisualizer
+
+    if graph.number_of_nodes() == 0:
+        print("图为空，无法可视化")
+        return 1
+    visualizer = GraphVisualizer()
+    visualizer.print_graph_summary(graph)
+    output = args.output or default_output
+    visualizer.visualize(
+        graph,
+        output_path=output,
+        show_labels=not args.no_labels,
+        layout=args.layout,
+        node_size=args.node_size,
+        font_size=args.font_size,
+    )
+    print(f"Saved visualization to: {output}")
+    return 0
+
+
+def run_transaction(args):
+    from sandwich.data.loader import TransactionDataLoader
+    from sandwich.graphs.transaction import TransactionGraphBuilder
+    from sandwich.parsing.transaction import TransactionParser
+
+    parquet = _resolve_parquet(args.parquet)
+    tx = TransactionDataLoader().get_transaction_by_signature(parquet, args.signature)
+    if tx is None:
+        print(f"Transaction not found in {args.parquet}: {args.signature}")
+        return 1
+    parsed = TransactionParser().parse_transaction(tx)
+    graph = TransactionGraphBuilder().build_graph(parsed, include_instructions=True)
+    return _draw(graph, args, f"{args.signature[:8]}.png")
+
+
+def run_slot(args):
+    from sandwich.data.loader import TransactionDataLoader
+    from sandwich.graphs.slot import SlotGraphBuilder
+
+    transactions = TransactionDataLoader().load_transactions(f"block_{args.slot}.parquet")
+    graph = SlotGraphBuilder().merge_slot_range(
+        transactions,
+        start_idx=args.start_index,
+        end_idx=args.end_index,
+        slot=args.slot,
+        include_instructions=args.include_instructions,
+    )
+    output = f"slot_{args.slot}_{args.start_index}-{args.end_index}.png"
+    return _draw(graph, args, output)
+
+
+def run_history(args):
+    from sandwich.visualization.history import plot_training_history
+
+    plot_training_history(args)
+    return 0
+
+
+def run_dataset(args):
+    from sandwich.visualization.dataset import analyze_dataset
+
+    analyze_dataset(args)
+    return 0

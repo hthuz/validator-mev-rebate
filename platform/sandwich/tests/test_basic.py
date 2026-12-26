@@ -8,11 +8,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import json
-from sandwich.data_loader import TransactionDataLoader
-from sandwich.transaction_parser import TransactionParser
-from sandwich.parser_agnostic import TokenTransfer, SolTransfer
-from sandwich.graph_builder import TransactionGraphBuilder
-from sandwich.visualizer import GraphVisualizer
+from sandwich.data.loader import TransactionDataLoader
+from sandwich.parsing.transaction import TransactionParser
+from sandwich.graphs.transaction import TransactionGraphBuilder
+from sandwich.visualization.graph import GraphVisualizer
 
 
 def test_data_loader():
@@ -144,6 +143,27 @@ def test_visualizer():
     print("  ✓ Visualizer works correctly")
 
 
+def test_cli():
+    """Test unified command groups and kebab-case arguments"""
+    from sandwich.cli import build_parser
+
+    parser = build_parser()
+    commands = [
+        ['collect', 'graphs', '--max-slots', '1'],
+        ['transform', 'pyg', '--graph-dir', 'graphs'],
+        ['train', 'gnn', '--dataset-dir', 'dataset', '--use-focal-loss'],
+        ['visualize', 'history', '--history', 'history.json'],
+        ['evaluate', 'heuristic', '--graph-dir', 'graphs'],
+    ]
+    for command in commands:
+        args = parser.parse_args(command)
+        assert callable(args.handler)
+
+    args = parser.parse_args(['train', 'ml', '--model-type', 'random_forest'])
+    assert args.model_type == 'random_forest'
+    print("  ✓ Unified CLI parses all command groups")
+
+
 def main():
     """Run all tests"""
     print("\n" + "="*60)
@@ -155,6 +175,7 @@ def main():
         test_transaction_parser()
         test_graph_builder()
         test_visualizer()
+        test_cli()
 
         print("\n" + "="*60)
         print("✓ ALL TESTS PASSED")

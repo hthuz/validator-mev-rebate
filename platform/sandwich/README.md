@@ -1,142 +1,105 @@
 # Sandwich Attack Detection
 
-**基于图神经网络(GNN)的Solana区块链sandwich攻击检测系统**
+基于 Solana 交易图、异构 GNN 和传统机器学习的 sandwich 攻击检测模块。
 
-## 🎯 核心功能
+## 功能
 
-- 交易图构建与可视化
-- Slot级图合并（多交易）
-- ClickHouse标签集成
-- PyTorch Geometric数据转换
-- 异构GNN模型训练
-- 实时攻击检测
+- 通过 RPC 下载区块，或读取本地 Parquet 交易
+- 基于 IDL 解析 DEX 指令，并解析 SPL Token、SOL 转账
+- 构建单交易图和 Slot 级合并图，集成 ClickHouse 标签
+- 转换为 PyTorch Geometric 异构数据集
+- 训练 GraphSAGE、GCN、GAT、GIN、MLP 及传统机器学习模型
+- 可视化交易图、训练历史与数据集，评估启发式基线
 
-## 📊 当前性能
+## 快速开始
 
-- **F1 Score**: 66.7%
-- **Precision**: 66.7%
-- **Recall**: 66.7%
-- **训练时间**: 1.5秒 (30 epochs, CPU)
-
-## ⚡ 快速开始
-
-详见 → **[QUICKSTART.md](QUICKSTART.md)**
+安装和完整流程见 [QUICKSTART.md](QUICKSTART.md)。核心链路如下，所有命令在 `platform/` 目录执行：
 
 ```bash
-# 完整pipeline
-uv run python sandwich/scripts/batch_process.py --max-slots 100
-uv run python sandwich/scripts/convert_to_pyg_simple.py
-uv run python sandwich/scripts/create_balanced_dataset.py --ratio 2.0
-uv run python sandwich/scripts/train_gnn_simple.py \
-    --dataset_dir output/pyg_dataset_balanced --use_focal_loss --epochs 30
+uv run python -m sandwich.cli collect graphs --max-slots 100
+uv run python -m sandwich.cli transform pyg \
+    --graph-dir output/graphs --output output/pyg_dataset
+uv run python -m sandwich.cli transform balance \
+    --dataset-dir output/pyg_dataset \
+    --output-dir output/pyg_dataset_balanced --ratio 2.0
+uv run python -m sandwich.cli train gnn \
+    --dataset-dir output/pyg_dataset_balanced \
+    --use-focal-loss --epochs 30
 ```
 
-## 📁 项目结构
+统一入口：
 
+```text
+sandwich.cli
+├── collect    blocks / graphs / labels
+├── transform  pyg / balance / hard
+├── train      gnn / ml
+├── visualize  transaction / slot / history / dataset
+└── evaluate   heuristic / models / inspect
 ```
+
+查看命令参数：
+
+```bash
+uv run python -m sandwich.cli --help
+uv run python -m sandwich.cli <命令组> <子命令> --help
+```
+
+## 目录结构
+
+```text
 sandwich/
-├── QUICKSTART.md              # 🚀 快速开始（推荐先看）
-├── README.md                  # 本文件
-│
-├── 核心模块/
-│   ├── hetero_gnn.py          # GNN模型
-│   ├── focal_loss.py          # Focal Loss
-│   ├── graph_builder.py       # 图构建
-│   ├── slot_graph_builder.py  # Slot级合并
-│   ├── graph_converter.py     # PyG转换
-│   ├── label_manager.py       # 标签管理
-│   └── batch_processor.py     # 批量处理
-│
-├── scripts/                   # 可执行脚本
-│   ├── train_gnn_simple.py    # ⭐ 训练（推荐）
-│   ├── batch_process.py       # 批量处理
-│   ├── convert_to_pyg_simple.py  # PyG转换
-│   └── create_balanced_dataset.py  # 数据平衡
-│
-└── docx/                      # 技术文档
-    ├── phase4_final_results.md   # 最终结果
-    └── project_summary.md        # 项目总结
+├── cli.py                  # 统一 CLI 入口
+├── commands/               # 参数定义和命令分发
+│   ├── collect.py
+│   ├── transform.py
+│   ├── train.py
+│   ├── visualize.py
+│   └── evaluate.py
+├── data/                   # 数据获取与数据集处理
+│   ├── fetcher.py          # RPC 区块下载、重试与 checkpoint
+│   ├── loader.py           # Parquet 交易读取
+│   ├── labels.py           # ClickHouse 标签
+│   ├── batch.py            # Slot 图批处理
+│   ├── conversion.py       # PyG 转换与数据集加载
+│   ├── sampling.py         # 负样本下采样
+│   └── augmentation.py     # 难样本数据增强
+├── parsing/                # 交易与指令解析
+│   ├── transaction.py      # 交易解析编排
+│   ├── transfers.py        # Token、SOL 与 ATA 解析
+│   ├── instructions.py     # 指令调用树
+│   ├── idl.py              # 基于 IDL 的指令解码
+│   ├── programs.py         # 程序地址与公共定义
+│   └── idls/               # IDL JSON 与解析说明
+├── graphs/
+│   ├── transaction.py      # 单交易图
+│   ├── slot.py             # Slot 图合并
+│   └── converter.py        # NetworkX 到 PyG 的特征与关系转换
+├── models/
+│   ├── gnn.py              # GNN/MLP 架构与模型工厂
+│   ├── traditional.py      # 传统模型及图特征提取
+│   ├── heuristic.py        # 启发式检测算法
+│   ├── training.py         # GNN 训练、阈值选择与测试
+│   ├── losses.py           # 多任务交叉熵与 Focal Loss
+│   └── metrics.py          # 图级与节点级指标
+├── evaluation/             # 基线评估、模型对比、候选检查
+├── visualization/          # 图、训练历史、数据集可视化
+├── docx/                   # 设计文档
+├── patent/                 # 专利材料
+└── tests/                  # 测试
 ```
 
-## 🔧 技术栈
+## 环境
 
-- **Python 3.12** + PyTorch 2.3.0 + PyTorch Geometric 2.5.3
-- **图处理**: NetworkX
-- **数据**: Parquet (Pandas) + ClickHouse
-- **方法**: 异构GNN + Focal Loss + 负样本下采样
+- Python 3.12
+- PyTorch 2.3.0、PyTorch Geometric 2.5.3
+- NetworkX、Pandas、PyArrow
+- ClickHouse 标签数据
 
-## 📖 开发路线图
+`SANDWICH_BLOCK_PATH` 和 ClickHouse 配置见 [QUICKSTART.md](QUICKSTART.md#1-安装与配置)。
 
-### ✅ Phase 1: Slot级图合并
-- 多交易合并为统一图
-- 节点复用策略
-- 交易过滤
-
-### ✅ Phase 2: 批量处理与标签集成
-- 批量处理多个slot
-- ClickHouse标签集成
-- 节点/图级标签
-
-### ✅ Phase 3: PyTorch Geometric转换
-- NetworkX → PyG HeteroData
-- 节点/边特征提取
-- 数据集划分
-
-### ✅ Phase 4: GNN模型实现与优化
-- 异构GNN架构
-- 多任务学习（图+节点）
-- Focal Loss + 负样本下采样
-- **F1提升100%** (33% → 67%)
-
-### 📋 Phase 5: 端到端Pipeline（待开发）
-- 实时数据接入
-- 在线推理服务
-- 模型部署与监控
-
-## 📚 技术文档
-
-- **快速开始**: [QUICKSTART.md](QUICKSTART.md)
-- **Phase 1-4详细文档**: `docx/phase*_*.md`
-- **完整项目总结**: `docx/project_summary.md`
-- **最终结果分析**: `docx/phase4_final_results.md`
-
-## 💡 改进方向
-
-**短期**（无需更多数据）:
-- 超参数调优
-- 其他GNN架构（GAT, GIN）
-- 图数据增强
-
-**中期**（需要更多数据）:
-- 收集1000+ labeled slots
-- Hard negative mining
-- 集成学习
-
-**长期**（生产部署）:
-- 实时推理服务
-- 模型监控更新
-- 可视化dashboard
-
-## ⚠️ 注意事项
-
-1. **数据集小**: 当前95图，性能受限
-2. **类别不平衡**: 已用下采样+Focal Loss缓解
-3. **CPU训练**: 轻量级设计，适合CPU
-4. **标签依赖**: 需要ClickHouse标签数据
-
-## 🔧 配置
-
-在 `.env` 中设置：
+## 测试
 
 ```bash
-SANDWICH_BLOCK_PATH=/path/to/blocks
-CLICKHOUSE_HOST=localhost
-CLICKHOUSE_PORT=9000
-CLICKHOUSE_DATABASE=solana
+uv run pytest sandwich/tests -q
 ```
-
----
-
-**版本**: Phase 4 Final  
-**状态**: ✅ 生产就绪  
-**联系**: 详见项目文档

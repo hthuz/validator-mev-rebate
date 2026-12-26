@@ -36,9 +36,14 @@
 │   ├── tests/
 │   └── scripts/
 └── sandwich/            # Sandwich检测方法
-    ├── docx/
-    ├── tests/
-    └── scripts/
+    ├── commands/        # 统一 CLI 命令
+    ├── data/            # 数据获取与转换
+    ├── parsing/         # 交易与指令解析
+    ├── graphs/          # 图构建与转换
+    ├── models/          # 模型与训练
+    ├── evaluation/      # 评估与对比
+    ├── visualization/   # 可视化
+    └── tests/
 ```
 
 ## 架构设计
@@ -55,7 +60,7 @@
 
 1. **app**: 主应用（风险评估和可视化）
 2. **mitigation**: Sandwich攻击缓解策略模拟平台
-3. **sandwich**: Sandwich攻击检测方法（待实现）
+3. **sandwich**: 基于交易图、GNN 和传统机器学习的 Sandwich 攻击检测方法
 
 ## 快速开始
 
@@ -132,7 +137,13 @@ uv run ruff check .
 
 ### Sandwich
 
-Sandwich攻击检测方法（待实现）
+Sandwich 检测模块提供数据获取、交易解析、图构建、模型训练、可视化和评估功能。统一命令入口为：
+
+```bash
+uv run python -m sandwich.cli --help
+```
+
+完整链路和目录说明见 [sandwich/QUICKSTART.md](sandwich/QUICKSTART.md) 与 [sandwich/README.md](sandwich/README.md)。
 
 ## 贡献
 
