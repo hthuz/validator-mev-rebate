@@ -153,7 +153,10 @@ def test_cli():
         ['transform', 'pyg', '--graph-dir', 'graphs'],
         ['train', 'gnn', '--dataset-dir', 'dataset', '--use-focal-loss'],
         ['visualize', 'history', '--history', 'history.json'],
-        ['evaluate', 'heuristic', '--graph-dir', 'graphs'],
+        ['visualize', 'graph', '--path', 'graphs/slot_1.pkl'],
+        ['evaluate', 'predict', '--method', 'gnn', '--out', 'cases/gnn.jsonl'],
+        ['evaluate', 'compare', '--cases', 'a.jsonl', 'b.jsonl', '--only', 'gnn', '--without', 'ck'],
+        ['evaluate', 'report', '--compare', 'compare.json'],
     ]
     for command in commands:
         args = parser.parse_args(command)
@@ -162,6 +165,59 @@ def test_cli():
     args = parser.parse_args(['train', 'ml', '--model-type', 'random_forest'])
     assert args.model_type == 'random_forest'
     print("  ✓ Unified CLI parses all command groups")
+
+
+def test_case_pipeline():
+    """Test that cases can round-trip and be compared across methods"""
+    import tempfile
+
+    from sandwich.evaluation.cases import Case, read_cases, write_cases
+    from sandwich.evaluation.compare import compare
+
+    with tempfile.TemporaryDirectory() as tmp:
+        gnn_path = write_cases(
+            Path(tmp) / "gnn.jsonl", "gnn", "test",
+            [Case(method="gnn", slot=1, sig="A", score=0.9),
+             Case(method="gnn", slot=1, sig="B", score=0.8)],
+        )
+        ck_path = write_cases(
+            Path(tmp) / "ck.jsonl", "ck", "all",
+            [Case(method="ck", slot=1, sig="B")],
+        )
+
+        cases, meta = read_cases(gnn_path)
+        assert len(cases) == 2 and meta["method"] == "gnn"
+
+        payload = compare([gnn_path, ck_path], only=["gnn"], without=["ck"])
+        assert payload["count"] == 1
+        assert payload["selection"][0]["sig"] == "A"
+
+        payload = compare([gnn_path, ck_path], reference="ck")
+        assert payload["versus"]["gnn"]["tp"] == 1
+        assert payload["versus"]["gnn"]["fp"] == 1
+
+    print("  ✓ Case pipeline compares methods correctly")
+
+
+def test_graph_inspect():
+    """Test that a saved graph can be described without reparsing"""
+    import networkx as nx
+
+    from sandwich.visualization.inspect import describe, format_report
+
+    graph = nx.MultiDiGraph()
+    graph.graph.update({'graph_type': 'slot_merged', 'slot': 1, 'has_sandwich': True})
+    graph.add_node('tx:1', node_type='transaction', signature='A' * 88,
+                   is_sandwich=True, position_in_slot=0)
+    graph.add_node('wallet:1', node_type='wallet', address='W' * 44)
+    graph.add_edge('tx:1', 'wallet:1', key=0, edge_type='signer')
+
+    report = describe(graph, 'slot_1.pkl', node_limit=1, edge_limit=1)
+    assert report['node_counts'] == {'transaction': 1, 'wallet': 1}
+    assert report['edge_counts'] == {'signer': 1}
+    assert report['transaction_labels']['sandwich'] == 1
+    assert 'slot_1.pkl' in format_report(report)
+    print("  ✓ Graph inspect reports structure and labels")
 
 
 def main():
@@ -176,6 +232,8 @@ def main():
         test_graph_builder()
         test_visualizer()
         test_cli()
+        test_case_pipeline()
+        test_graph_inspect()
 
         print("\n" + "="*60)
         print("✓ ALL TESTS PASSED")

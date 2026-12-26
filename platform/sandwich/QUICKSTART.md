@@ -32,7 +32,7 @@ CLICKHOUSE_DBNAME=solwich
 
 ```bash
 uv run python -m sandwich.cli collect graphs \
-    --max-slots 100 \
+    --max-slots 3000 \
     --output output/graphs
 ```
 
@@ -119,20 +119,100 @@ uv run python -m sandwich.cli visualize slot \
     --end-index 10 \
     --output output/slot.png
 
-# 启发式基线
-uv run python -m sandwich.cli evaluate heuristic \
-    --graph-dir output/graphs \
-    --output output/heuristic_predictions.json
+# 查看已构建图文件的详细数据：图属性、节点/边类型分布、交易标签、样例
+uv run python -m sandwich.cli visualize graph \
+    --path output/graphs/slot_345600014.pkl \
+    --nodes 5 \
+    --edges 3
 
-# 检查 GNN 检出、但 ClickHouse 标签和启发式均未覆盖的交易
-uv run python -m sandwich.cli evaluate inspect \
+# 也可以按 slot 读取，并把结构化结果导出为 JSON
+uv run python -m sandwich.cli visualize graph \
+    --slot 345600014 \
+    --graph-dir output/graphs \
+    --json output/graph_detail.json
+```
+
+`--nodes` / `--edges` 表示每种类型展示的样例数，设成 0 表示全部。`visualize graph` 只读已保存的图，不会重新解析交易，适合核对构图结果和标签。
+
+## 4. 多方法检测结果比较
+
+`evaluate` 只做推理和比较，不训练模型。三个步骤可以任意组合：
+
+1. `predict`：用某个方法导出 cases
+2. `compare`：对多个方法的 cases 做集合比较
+3. `report`：把比较结果渲染成可人工检查的交易明细
+
+### Step 1：各方法导出 cases
+
+```bash
+# GNN：只读取 train gnn 产出的 best_model.pt
+uv run python -m sandwich.cli evaluate predict --method gnn \
     --model-dir output/gnn_models_simple \
     --dataset-dir output/pyg_dataset_balanced \
     --graph-dir output/graphs \
-    --heuristic-json output/heuristic_predictions.json
+    --split test \
+    --out output/cases/gnn.test.jsonl
+
+# 启发式规则
+uv run python -m sandwich.cli evaluate predict --method heuristic \
+    --graph-dir output/graphs \
+    --out output/cases/heuristic.all.jsonl
+
+# ClickHouse 标签（标签在构图阶段已写入图节点）
+uv run python -m sandwich.cli evaluate predict --method ck \
+    --graph-dir output/graphs \
+    --out output/cases/ck.all.jsonl
 ```
 
-## 4. 其他训练与转换命令
+每个方法只导出自己判为 sandwich 的交易，落成 `<method>.<split>.jsonl` 和同名 `.meta.json`（记录阈值、跳过原因等）。GNN 的阈值默认取 `test_results.json` 中训练时保存的 `node_threshold`，可用 `--threshold` 覆盖。
+
+`predict` 会先做预检：模型文件是否存在、checkpoint 的 `args` 是否完整、模型的节点/边类型与特征维度是否和数据集一致。任何一项不满足会直接退出并给出可定位的原因，不会跑到一半失败。
+
+### Step 2：比较
+
+```bash
+# 总览 + 检出组合分布 + 两两对比
+uv run python -m sandwich.cli evaluate compare \
+    --cases output/cases/gnn.test.jsonl \
+            output/cases/heuristic.all.jsonl \
+            output/cases/ck.all.jsonl \
+    --out output/compare/all.json
+
+# 模型检出、但 CK 与启发式都没检出
+uv run python -m sandwich.cli evaluate compare \
+    --cases output/cases/*.jsonl \
+    --only gnn --without ck --without heuristic \
+    --out output/compare/gnn_only.json
+
+# CK 检出、GNN 未检出
+uv run python -m sandwich.cli evaluate compare \
+    --cases output/cases/*.jsonl \
+    --only ck --without gnn \
+    --out output/compare/ck_only.json
+
+# 只看指定 slot，并以 CK 为基准算 precision/recall
+uv run python -m sandwich.cli evaluate compare \
+    --cases output/cases/*.jsonl \
+    --slots 345600014 345600021 \
+    --reference ck
+```
+
+`--only` 与 `--without` 均可重复指定，支持任意方法组合。以交易签名（signature）为对齐键，因此不同方法、不同阈值的结果可以直接放在一起比。
+
+### Step 3：查看明细
+
+```bash
+uv run python -m sandwich.cli evaluate report \
+    --compare output/compare/gnn_only.json \
+    --graph-dir output/graphs \
+    --top 10 \
+    --window 15 \
+    --out output/compare/gnn_only_details.json
+```
+
+明细会列出候选交易自身的 swap，以及同一 mint 在 `--window` 个位置内的相关交易，并标注每笔被哪些方法检出，便于判断是漏检还是误报。
+
+## 5. 其他训练与转换命令
 
 ```bash
 # MLP baseline；也可选 gcn、gat、gin
@@ -148,13 +228,6 @@ uv run python -m sandwich.cli train ml \
     --dataset-dir output/pyg_dataset_balanced \
     --output-dir output/traditional_ml/random_forest
 
-# 多模型对比
-uv run python -m sandwich.cli evaluate models \
-    --models graphsage mlp random_forest \
-    --dataset-dir output/pyg_dataset_balanced \
-    --epochs 30 \
-    --use-focal-loss
-
 # 生成难样本数据集
 uv run python -m sandwich.cli transform hard \
     --dataset-dir output/pyg_dataset \
@@ -167,7 +240,7 @@ uv run python -m sandwich.cli collect labels \
     --max-slots 5
 ```
 
-## 5. 命令速查
+## 6. 命令速查
 
 | 命令组 | 子命令 | 职责 |
 |---|---|---|
@@ -180,9 +253,11 @@ uv run python -m sandwich.cli collect labels \
 | `train` | `gnn` | 训练、验证阈值并测试 GNN/MLP |
 | `train` | `ml` | 训练并测试传统机器学习模型 |
 | `visualize` | `transaction` / `slot` | 交易图和 Slot 图 |
+| `visualize` | `graph` | 查看已构建图文件的详细数据 |
 | `visualize` | `history` / `dataset` | 训练曲线和数据集分析图 |
-| `evaluate` | `heuristic` | 启发式基线评估 |
-| `evaluate` | `models` / `inspect` | 模型对比与候选交易检查 |
+| `evaluate` | `predict` | 用指定方法（gnn/heuristic/ck）导出 cases，不训练 |
+| `evaluate` | `compare` | 多方法 cases 的集合比较与指标 |
+| `evaluate` | `report` | 比较结果的交易明细 |
 
 查看完整参数：
 
@@ -191,7 +266,7 @@ uv run python -m sandwich.cli --help
 uv run python -m sandwich.cli train gnn --help
 ```
 
-## 6. 代码结构与测试
+## 7. 代码结构与测试
 
 ```text
 sandwich/
@@ -202,7 +277,8 @@ sandwich/
 │   └── idls/              # 官方 IDL JSON
 ├── graphs/                # 交易图、Slot 图与图转换器
 ├── models/                # GNN、传统模型、启发式、损失与训练
-├── evaluation/            # 基线评估、模型对比和候选检查
+├── evaluation/            # cases 格式、方法 adapter、比较与明细
+│   └── methods/           # gnn / heuristic / ck 三个推理 adapter
 ├── visualization/         # 图、训练历史与数据集可视化
 └── tests/                 # 单元测试
 ```

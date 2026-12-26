@@ -1,69 +1,140 @@
-"""启发式评估、模型对比和 GNN 独有候选检查命令。"""
+"""方法检测结果导出、比较与明细命令。"""
+
+import json
+import os
+from pathlib import Path
+
+METHOD_CHOICES = ["gnn", "heuristic", "ck"]
 
 
 def register(subparsers):
-    parser = subparsers.add_parser("evaluate", help="评估启发式方法或对比模型")
+    parser = subparsers.add_parser("evaluate", help="导出各方法检测结果并比较")
     actions = parser.add_subparsers(dest="action", required=True)
 
-    heuristic = actions.add_parser("heuristic", help="评估基于规则的 sandwich 检测基线")
-    heuristic.add_argument("--graph-dir", default="output/graphs")
-    heuristic.add_argument("--output", help="可选的逐 Slot 预测 JSON")
-    heuristic.add_argument("--max-graphs", type=int, default=0)
-    heuristic.set_defaults(handler=run_heuristic)
+    predict = actions.add_parser("predict", help="用指定方法推理并导出 cases（只读模型，不训练）")
+    predict.add_argument("--method", required=True, choices=METHOD_CHOICES)
+    predict.add_argument("--out", required=True, help="cases 输出路径（按 JSONL 落盘）")
+    predict.add_argument("--graph-dir", default="output/graphs")
+    predict.add_argument("--model-dir", default="output/gnn_models_simple")
+    predict.add_argument("--dataset-dir", default="output/pyg_dataset")
+    predict.add_argument("--split", default="test", choices=["train", "test"])
+    predict.add_argument("--threshold", type=float,
+                         help="GNN 判定阈值，默认取训练时保存的 node 阈值")
+    predict.add_argument("--max-graphs", type=int, default=0,
+                         help="heuristic / ck 最多读取的图数量，0 表示全部")
+    predict.set_defaults(handler=run_predict)
 
-    models = actions.add_parser("models", help="训练多个模型并生成对比报告")
-    models.add_argument("--models", nargs="+", default=["graphsage", "gcn", "gat", "gin", "mlp"],
-                        choices=["graphsage", "gcn", "gat", "gin", "mlp", "random_forest",
-                                 "xgboost", "lightgbm", "logistic", "svm"])
-    models.add_argument("--dataset-dir", default="output/pyg_dataset_balanced")
-    models.add_argument("--output-base", default="output/model_comparison")
-    models.add_argument("--epochs", type=int, default=30)
-    models.add_argument("--batch-size", type=int, default=8)
-    models.add_argument("--hidden-dim", type=int, default=64)
-    models.add_argument("--num-layers", type=int, default=2)
-    models.add_argument("--dropout", type=float, default=0.3)
-    models.add_argument("--lr", type=float, default=0.001)
-    models.add_argument("--weight-decay", type=float, default=5e-4)
-    models.add_argument("--graph-weight", type=float, default=3.0)
-    models.add_argument("--node-weight", type=float, default=1.0)
-    models.add_argument("--use-focal-loss", action="store_true")
-    models.add_argument("--focal-gamma", type=float, default=2.0)
-    models.add_argument("--pooling", choices=["mean", "max", "sum"], default="mean")
-    models.add_argument("--gat-heads", type=int, default=4)
-    models.add_argument("--device", default="cpu")
-    models.add_argument("--n-estimators", type=int, default=100)
-    models.add_argument("--max-depth", type=int, default=10)
-    models.add_argument("--learning-rate", type=float, default=0.1)
-    models.add_argument("--random-state", type=int, default=42)
-    models.set_defaults(handler=run_models)
+    compare = actions.add_parser("compare", help="比较多个方法的 cases")
+    compare.add_argument("--cases", nargs="+", required=True)
+    compare.add_argument("--only", action="append", default=[],
+                         help="要求检出的方法，可重复指定")
+    compare.add_argument("--without", action="append", default=[],
+                         help="要求未检出的方法，可重复指定")
+    compare.add_argument("--slots", nargs="+", type=int, default=[])
+    compare.add_argument("--reference", help="作为基准计算 precision/recall 的方法")
+    compare.add_argument("--top", type=int, default=10, help="打印的示例条数")
+    compare.add_argument("--out", help="比较结果 JSON 路径")
+    compare.set_defaults(handler=run_compare)
 
-    inspect = actions.add_parser("inspect", help="列出 GNN 检出但标签和启发式均未覆盖的交易")
-    inspect.add_argument("--model-dir", default="output/gnn_models_simple")
-    inspect.add_argument("--dataset-dir", default="output/pyg_dataset")
-    inspect.add_argument("--graph-dir", default="output/graphs")
-    inspect.add_argument("--heuristic-json", default="output/heuristic_predictions.json")
-    inspect.add_argument("--threshold", type=float, default=0.8)
-    inspect.add_argument("--top", type=int, default=10)
-    inspect.add_argument("--window", type=int, default=15)
-    inspect.add_argument("--split", default="test", choices=["train", "test"])
-    inspect.add_argument("--output-json", default="output/gnn_only_cases.json")
-    inspect.set_defaults(handler=run_inspection)
+    report = actions.add_parser("report", help="按 compare 结果渲染交易明细")
+    report.add_argument("--compare", required=True, help="compare 输出的 JSON")
+    report.add_argument("--graph-dir", default="output/graphs")
+    report.add_argument("--top", type=int, default=10)
+    report.add_argument("--window", type=int, default=15, help="同 mint 事件的位置窗口")
+    report.add_argument("--out", help="明细 JSON 输出路径")
+    report.set_defaults(handler=run_report)
 
 
-def run_heuristic(args):
-    from sandwich.evaluation.heuristic import run_heuristic as evaluate
+def run_predict(args):
+    from sandwich.evaluation import methods
+    from sandwich.evaluation.cases import write_cases
+    from sandwich.evaluation.methods.base import PreflightError
 
-    return evaluate(args)
+    module = methods.base.get(args.method)
+    try:
+        ctx = module.preflight(args)
+    except PreflightError as exc:
+        print(f"[{args.method}] 预检失败：{exc}")
+        return 2
+
+    cases, skipped = module.predict(args, ctx)
+
+    meta = {"skipped_count": len(skipped), "skipped": skipped}
+    if args.method == "gnn":
+        meta.update({
+            "model_dir": args.model_dir,
+            "dataset_dir": args.dataset_dir,
+            "graph_dir": args.graph_dir,
+            "threshold": ctx["threshold"],
+            "threshold_source": ctx["threshold_source"],
+        })
+        split = args.split
+    else:
+        meta["graph_dir"] = args.graph_dir
+        if args.max_graphs:
+            meta["max_graphs"] = args.max_graphs
+        split = "all"
+
+    path = write_cases(args.out, args.method, split, cases, meta)
+    print(f"[{args.method}] 导出 {len(cases)} 条 cases -> {path}")
+    if args.method == "gnn":
+        print(f"[{args.method}] 阈值={ctx['threshold']}（来源：{ctx['threshold_source']}）")
+    if skipped:
+        print(f"[{args.method}] 跳过 {len(skipped)} 个 slot，详见 {path.with_suffix('.meta.json')}")
+    return 0
 
 
-def run_models(args):
-    from sandwich.evaluation.comparison import compare_models
+def run_compare(args):
+    from sandwich.evaluation.compare import compare, format_summary
 
-    return 0 if compare_models(args) else 1
+    try:
+        payload = compare(
+            args.cases,
+            only=args.only,
+            without=args.without,
+            slots=args.slots,
+            reference=args.reference,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        print(f"无法比较：{exc}")
+        return 1
+
+    print(format_summary(payload))
+    for case in payload["selection"][:args.top]:
+        print(f"  slot={case['slot']} methods={'+'.join(case['methods'])} sig={case['sig']}")
+
+    if args.out:
+        os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+        Path(args.out).write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"比较结果已保存: {args.out}")
+    return 0
 
 
-def run_inspection(args):
-    from sandwich.evaluation.inspection import inspect_gnn_only
+def run_report(args):
+    from sandwich.evaluation.report import build, write
 
-    inspect_gnn_only(args)
+    payload = json.loads(Path(args.compare).read_text(encoding="utf-8"))
+    details = build(payload, args.graph_dir, top=args.top, window=args.window)
+
+    for detail in details:
+        if "error" in detail:
+            print(f"slot={detail['slot']} sig={detail['sig']} 跳过：{detail['error']}")
+            continue
+        print(f"\nslot={detail['slot']} pos={detail['pos']} "
+              f"methods={'+'.join(detail['methods'])}")
+        print(f"  sig={detail['sig']}")
+        for swap in detail["swaps"]:
+            print(f"  swap {swap['kind']:<8} volume={swap['volume']}")
+        for mint, events in detail["mints"].items():
+            print(f"  mint {mint} 周边 {args.window} 个位置内：")
+            for event in events:
+                mark = "+".join(event["methods"]) or "未检出"
+                print(f"    pos={event['pos']:4d} {event['kind']:<8} "
+                      f"vol={event['volume']:>10} {mark}")
+
+    if args.out:
+        write(details, args.out)
+        print(f"\n明细已保存: {args.out}")
     return 0

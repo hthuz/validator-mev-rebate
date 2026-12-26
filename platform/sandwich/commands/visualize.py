@@ -1,5 +1,7 @@
 """交易图、Slot 图、训练历史与数据集分析命令。"""
 
+import json
+import os
 from pathlib import Path
 
 
@@ -30,6 +32,17 @@ def register(subparsers):
     slot.set_defaults(include_instructions=True)
     _add_graph_options(slot)
     slot.set_defaults(handler=run_slot)
+
+    graph = actions.add_parser("graph", help="查看已构建图文件（pkl/json）的详细数据")
+    graph.add_argument("--path", help="图文件路径，如 output/graphs/slot_345600014.pkl")
+    graph.add_argument("--slot", type=int, help="按 slot 读取，需配合 --graph-dir")
+    graph.add_argument("--graph-dir", default="output/graphs", help="--slot 使用的图目录")
+    graph.add_argument("--nodes", type=int, default=5,
+                       help="每种节点类型展示的样例数，0 表示全部")
+    graph.add_argument("--edges", type=int, default=3,
+                       help="每种边类型展示的样例数，0 表示全部")
+    graph.add_argument("--json", dest="json_out", help="把结构化结果写入 JSON")
+    graph.set_defaults(handler=run_graph)
 
     history = actions.add_parser("history", help="绘制 GNN 训练 Loss、指标和耗时曲线")
     history.add_argument("--history", type=Path,
@@ -99,6 +112,39 @@ def run_slot(args):
     )
     output = f"slot_{args.slot}_{args.start_index}-{args.end_index}.png"
     return _draw(graph, args, output)
+
+
+def run_graph(args):
+    from sandwich.data.batch import BatchProcessor, load_graph_file
+    from sandwich.visualization.inspect import describe, format_report
+
+    if args.path:
+        try:
+            graph = load_graph_file(args.path)
+        except FileNotFoundError as exc:
+            print(exc)
+            return 1
+        source = args.path
+    elif args.slot is not None:
+        graph = BatchProcessor(output_dir=args.graph_dir).load_graph(args.slot)
+        if graph is None:
+            print(f"未找到 slot {args.slot} 的图文件（目录: {args.graph_dir}）")
+            return 1
+        source = str(Path(args.graph_dir) / f"slot_{args.slot}.pkl")
+    else:
+        print("请提供 --path，或用 --slot 配合 --graph-dir 读取")
+        return 1
+
+    report = describe(graph, source, node_limit=args.nodes, edge_limit=args.edges)
+    print(format_report(report))
+
+    if args.json_out:
+        os.makedirs(os.path.dirname(args.json_out) or ".", exist_ok=True)
+        Path(args.json_out).write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+        )
+        print(f"\n结构化结果已保存: {args.json_out}")
+    return 0
 
 
 def run_history(args):

@@ -26,6 +26,20 @@ logger = setup_logger(__name__)
 DEFAULT_MAX_WORKERS = 8
 
 
+def load_graph_file(path) -> nx.MultiDiGraph:
+    """Load a saved graph from a .pkl or .json file."""
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"图文件不存在: {path}")
+
+    if path.suffix == '.json':
+        with open(path, 'r') as f:
+            return nx.node_link_graph(json.load(f))
+
+    with open(path, 'rb') as f:
+        return pickle.load(f)
+
+
 def _slot_detail(slot: int, graph: nx.MultiDiGraph) -> Dict[str, Any]:
     """Build the per-slot statistics entry recorded for the batch summary"""
     return {
@@ -405,28 +419,16 @@ class BatchProcessor:
 
     def load_graph(self, slot: int, format: str = 'pickle') -> Optional[nx.MultiDiGraph]:
         """Load graph from disk"""
-        if format == 'pickle':
-            filepath = self.output_dir / f"slot_{slot}.pkl"
-            if not filepath.exists():
-                logger.error(f"Graph file not found: {filepath}")
-                return None
-
-            with open(filepath, 'rb') as f:
-                graph = pickle.load(f)
-                return graph
-        elif format == 'json':
-            filepath = self.output_dir / f"slot_{slot}.json"
-            if not filepath.exists():
-                logger.error(f"Graph file not found: {filepath}")
-                return None
-
-            with open(filepath, 'r') as f:
-                graph_data = json.load(f)
-                graph = nx.node_link_graph(graph_data)
-                return graph
-        else:
+        if format not in ('pickle', 'json'):
             logger.error(f"Unknown load format: {format}")
             return None
+
+        suffix = 'pkl' if format == 'pickle' else 'json'
+        filepath = self.output_dir / f"slot_{slot}.{suffix}"
+        if not filepath.exists():
+            logger.error(f"Graph file not found: {filepath}")
+            return None
+        return load_graph_file(filepath)
 
     def _save_summary(self, stats: Dict[str, Any]) -> None:
         """Save processing summary"""

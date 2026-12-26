@@ -427,6 +427,9 @@ def train_gnn(args):
         print(f"    PR-AUC:          {test_metrics['node_pr_auc']:.3f}")
         print(f"    ROC-AUC:         {test_metrics['node_auc']:.3f}")
 
+    # Persist the tuned thresholds so evaluate predict can reuse the same operating point
+    test_metrics['graph_threshold'] = graph_thr
+    test_metrics['node_threshold'] = node_thr
     with open(output_dir / 'test_results.json', 'w') as f:
         json.dump(test_metrics, f, indent=2)
 

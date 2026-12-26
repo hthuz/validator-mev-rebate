@@ -9,7 +9,8 @@
 - 构建单交易图和 Slot 级合并图，集成 ClickHouse 标签
 - 转换为 PyTorch Geometric 异构数据集
 - 训练 GraphSAGE、GCN、GAT、GIN、MLP 及传统机器学习模型
-- 可视化交易图、训练历史与数据集，评估启发式基线
+- 可视化交易图、训练历史与数据集
+- 导出各方法（GNN / 启发式 / ClickHouse 标签）的检测结果并做集合比较
 
 ## 快速开始
 
@@ -34,8 +35,8 @@ sandwich.cli
 ├── collect    blocks / graphs / labels
 ├── transform  pyg / balance / hard
 ├── train      gnn / ml
-├── visualize  transaction / slot / history / dataset
-└── evaluate   heuristic / models / inspect
+├── visualize  transaction / slot / graph / history / dataset
+└── evaluate   predict / compare / report
 ```
 
 查看命令参数：
@@ -82,7 +83,11 @@ sandwich/
 │   ├── training.py         # GNN 训练、阈值选择与测试
 │   ├── losses.py           # 多任务交叉熵与 Focal Loss
 │   └── metrics.py          # 图级与节点级指标
-├── evaluation/             # 基线评估、模型对比、候选检查
+├── evaluation/             # 检测结果导出、比较与明细
+│   ├── cases.py            # 统一 case 格式与 JSONL 读写
+│   ├── compare.py          # 多方法集合比较
+│   ├── report.py           # 交易明细渲染
+│   └── methods/            # gnn / heuristic / ck 推理 adapter
 ├── visualization/          # 图、训练历史、数据集可视化
 ├── docx/                   # 设计文档
 ├── patent/                 # 专利材料
