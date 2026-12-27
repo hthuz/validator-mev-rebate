@@ -289,6 +289,34 @@ def test_scope():
     print("  ✓ Predict scope resolves slots and enforces exclusive modes")
 
 
+def test_dataset_schema():
+    """Schema must be the union over all graphs, not just the first one"""
+    import torch
+    from torch_geometric.data import HeteroData
+
+    from sandwich.models.training import dataset_schema
+
+    common = HeteroData()
+    common['transaction'].x = torch.randn(2, 3)
+    common['wallet'].x = torch.randn(2, 4)
+    common['transaction', 'initiates', 'wallet'].edge_index = torch.tensor([[0], [0]])
+
+    rare = HeteroData()
+    rare['transaction'].x = torch.randn(1, 3)
+    rare['wallet'].x = torch.randn(2, 4)
+    rare['token_account'].x = torch.randn(2, 5)
+    rare['transaction', 'initiates', 'wallet'].edge_index = torch.tensor([[0], [0]])
+    rare['wallet', 'own', 'token_account'].edge_index = torch.tensor([[0], [1]])
+
+    node_types, edge_types, dims = dataset_schema([common, rare])
+
+    assert node_types == ['token_account', 'transaction', 'wallet']
+    assert ('wallet', 'own', 'token_account') in edge_types
+    assert len(edge_types) == 2
+    assert dims == {'transaction': 3, 'wallet': 4, 'token_account': 5}
+    print("  ✓ Dataset schema is the union across graphs")
+
+
 def main():
     """Run all tests"""
     print("\n" + "="*60)
@@ -305,6 +333,7 @@ def main():
         test_graph_inspect()
         test_metrics_confusion()
         test_scope()
+        test_dataset_schema()
 
         print("\n" + "="*60)
         print("✓ ALL TESTS PASSED")

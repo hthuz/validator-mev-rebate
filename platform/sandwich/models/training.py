@@ -210,6 +210,28 @@ def print_confusion_matrix(metrics, prefix, threshold):
     print(f"    true=0      {fp:>6}     {tn:>6}")
 
 
+def dataset_schema(data_list):
+    """取整个数据集的节点/边类型并集与特征维度。
+
+    不能只看第一张图：稀有边类型可能只在部分图里出现，漏掉会让模型静默失去该关系。
+    """
+    node_types = sorted({node for data in data_list for node in data.node_types})
+    edge_types = sorted({edge for data in data_list for edge in data.edge_types})
+
+    node_feature_dims = {}
+    for data in data_list:
+        for node_type in data.node_types:
+            if node_type in node_feature_dims:
+                continue
+            features = getattr(data[node_type], 'x', None)
+            if features is not None:
+                node_feature_dims[node_type] = features.shape[1]
+        if len(node_feature_dims) == len(node_types):
+            break
+
+    return node_types, edge_types, node_feature_dims
+
+
 def train_gnn(args):
     """Train and evaluate a GNN using an argparse-compatible configuration."""
     output_dir = Path(args.output_dir)
@@ -241,15 +263,8 @@ def train_gnn(args):
     val_loader = DataLoader(val_data, batch_size=args.batch_size, shuffle=False, collate_fn=collate_hetero)
     test_loader = DataLoader(test_data, batch_size=args.batch_size, shuffle=False, collate_fn=collate_hetero)
 
-    # Get metadata
-    sample = train_data[0]
-    node_types = list(sample.node_types)
-    edge_types = list(sample.edge_types)
-
-    node_feature_dims = {}
-    for node_type in node_types:
-        if hasattr(sample[node_type], 'x') and sample[node_type].x is not None:
-            node_feature_dims[node_type] = sample[node_type].x.shape[1]
+    # Schema 取自完整数据集（train + val + test），避免稀有边类型被漏掉
+    node_types, edge_types, node_feature_dims = dataset_schema(train_data + val_data + test_data)
 
     print(f"Node types: {node_types}")
     print(f"Node feature dims: {node_feature_dims}")
