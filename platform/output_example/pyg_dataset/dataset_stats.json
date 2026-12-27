@@ -1,0 +1,51 @@
+{
+  "total": 2981,
+  "processed": 2981,
+  "failed": 0,
+  "with_sandwich": 420,
+  "without_sandwich": 2561,
+  "total_nodes": 3763889,
+  "total_edges": 23121416,
+  "node_counts": {
+    "transaction": 431173,
+    "swap": 690665,
+    "wallet": 993058,
+    "token_account": 1356553,
+    "program": 111838,
+    "mint": 180602
+  },
+  "edge_counts": {
+    "transaction_initiates_program": 1099039,
+    "transaction_executes_swap": 690665,
+    "swap_via_program": 690665,
+    "transaction_touches_wallet_wallet": 1282538,
+    "transaction_touches_token_account_token_account": 1610712,
+    "transaction_touches_mint_mint": 487496,
+    "swap_touches_token_account_token_account": 3358683,
+    "swap_touches_mint_mint": 1225124,
+    "transaction_signer_wallet": 431173,
+    "transaction_precedes_transaction": 856384,
+    "program_invoke_program": 620177,
+    "token_account_transfer_token_account": 1134499,
+    "wallet_transfer_token_account": 34994,
+    "token_account_transfer_wallet": 19485,
+    "wallet_sol_transfer_wallet": 426706,
+    "wallet_sol_transfer_token_account": 147706,
+    "wallet_own_token_account": 1346733,
+    "token_account_own_token_account": 9796,
+    "token_account_has_mint_mint": 1356553,
+    "program_initiates_transaction": 1099039,
+    "swap_executes_transaction": 690665,
+    "program_via_swap": 690665,
+    "wallet_touches_wallet_transaction": 1282538,
+    "token_account_touches_token_account_transaction": 1610712,
+    "mint_touches_mint_transaction": 487496,
+    "wallet_signer_transaction": 431173
+  },
+  "label_distribution": {
+    "0": 428200,
+    "1": 2973,
+    "2": 0,
+    "3": 0
+  }
+}
