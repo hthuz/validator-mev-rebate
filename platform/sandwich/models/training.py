@@ -158,6 +158,32 @@ def collect_predictions(model, loader, device):
             torch.cat(n_probs).numpy(), torch.cat(n_labels).numpy())
 
 
+@torch.no_grad()
+def collect_case_predictions(model, loader, device):
+    """按测试 DataLoader 收集预测，保证 case 与评估指标使用同一批 logits。"""
+    model.eval()
+    records = []
+    for batch in loader:
+        x_dict, edge_index_dict, batch_dict, graph_labels, node_labels = prepare_batch(batch, device)
+        graph_logits, node_logits = model(x_dict, edge_index_dict, batch_dict)
+        graph_scores = graph_logits.softmax(dim=1)[:, 1].cpu().tolist()
+        node_scores = node_logits.softmax(dim=1)[:, 1].cpu().tolist()
+        node_labels = node_labels.cpu().tolist()
+        slots = [int(slot) for slot in batch.slot]
+        transaction_ptr = batch['transaction'].ptr.cpu().tolist()
+
+        for index, slot in enumerate(slots):
+            start, end = transaction_ptr[index:index + 2]
+            records.append({
+                'slot': slot,
+                'graph_score': graph_scores[index],
+                'graph_label': int(graph_labels[index].cpu()),
+                'node_scores': node_scores[start:end],
+                'node_labels': node_labels[start:end],
+            })
+    return records
+
+
 def best_threshold(probs, labels, objective='f1', min_recall=0.0):
     """Choose a decision threshold on validation probabilities.
 
@@ -466,6 +492,27 @@ def train_gnn(args):
     print_confusion_matrix(test_metrics, 'graph', graph_thr)
     print("\n  Node-level Confusion Matrix:")
     print_confusion_matrix(test_metrics, 'node', node_thr)
+
+    # Export concrete test cases using the same thresholds as the reported metrics
+    from sandwich.evaluation.test_cases import export_test_cases
+
+    case_records = collect_case_predictions(model, test_loader, device)
+    case_output = output_dir / 'test_cases.json'
+    case_report = export_test_cases(
+        records=case_records,
+        graph_dir=args.graph_dir,
+        output_path=case_output,
+        graph_threshold=graph_thr,
+        node_threshold=node_thr,
+        dataset_dir=args.dataset_dir,
+        model_type=args.model_type,
+    )
+    node_case_summary = case_report['summary']['node']
+    print(f"\nTest cases saved to {case_output}")
+    print(f"  Node cases: TP={node_case_summary['tp']} "
+          f"FP={node_case_summary['fp']} FN={node_case_summary['fn']}")
+    if case_report['export_issues']:
+        print(f"  Export issues: {len(case_report['export_issues'])} slots, see test_cases.json")
 
     # Persist the tuned thresholds so evaluate predict can reuse the same operating point
     test_metrics['graph_threshold'] = graph_thr

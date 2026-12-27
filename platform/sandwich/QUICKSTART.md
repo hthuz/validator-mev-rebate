@@ -92,6 +92,9 @@ uv run python -m sandwich.cli train gnn \
 - `output/gnn_models_simple/best_model.pt`：最佳 checkpoint
 - `output/gnn_models_simple/history.json`：训练历史
 - `output/gnn_models_simple/test_results.json`：测试指标
+- `output/gnn_models_simple/test_cases.json`：测试集图级和交易级 TP / FP / FN 具体 case
+
+`test_cases.json` 使用测试评估时相同的图级、节点级阈值。`graph_cases` 按 slot 记录结果，`node_cases` 中每条交易包含 `slot`、`signature`、`transaction_index`、`score`、`prediction` 和 `label`，并尽量补充 `position_in_slot`、`signer`。TN 数量较大，只在 `summary` 中保留计数，不展开为 case。签名通过 `--graph-dir`（默认 `output/graphs`）中的原始图恢复；缺图时仍保留预测 case，并标记 `export_error`。
 
 ## 3. 可视化与评估
 

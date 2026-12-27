@@ -12,6 +12,8 @@ def register(subparsers):
     gnn.add_argument("--model-type", choices=["graphsage", "gcn", "gat", "gin", "mlp"],
                      default="graphsage")
     gnn.add_argument("--dataset-dir", default="output/pyg_dataset")
+    gnn.add_argument("--graph-dir", default="output/graphs",
+                     help="原始 slot 图目录，用于在 test_cases.json 中恢复交易签名")
     gnn.add_argument("--epochs", type=int, default=30)
     gnn.add_argument("--batch-size", type=int, default=8)
     gnn.add_argument("--hidden-dim", type=int, default=64)

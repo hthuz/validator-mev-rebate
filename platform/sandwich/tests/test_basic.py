@@ -317,6 +317,74 @@ def test_dataset_schema():
     print("  ✓ Dataset schema is the union across graphs")
 
 
+def test_test_case_export():
+    """Test JSON export of graph/node TP, FP and FN cases"""
+    import pickle
+    import tempfile
+
+    import networkx as nx
+
+    from sandwich.evaluation.test_cases import export_test_cases
+
+    with tempfile.TemporaryDirectory() as tmp:
+        graph_dir = Path(tmp) / "graphs"
+        graph_dir.mkdir()
+        graph = nx.MultiDiGraph(slot=1)
+        for index, signature in enumerate(("sig-tp", "sig-fp", "sig-fn", "sig-tn")):
+            graph.add_node(
+                f"tx:{signature}",
+                node_type="transaction",
+                signature=signature,
+                position_in_slot=index,
+                signer="signer-a",
+            )
+        with open(graph_dir / "slot_1.pkl", "wb") as f:
+            pickle.dump(graph, f)
+
+        records = [
+            {
+                "slot": 1,
+                "graph_score": 0.9,
+                "graph_label": 1,
+                "node_scores": [0.9, 0.8, 0.2, 0.1],
+                "node_labels": [1, 0, 1, 0],
+            },
+            {
+                "slot": 2,
+                "graph_score": 0.8,
+                "graph_label": 0,
+                "node_scores": [0.1],
+                "node_labels": [1],
+            },
+        ]
+        output_path = Path(tmp) / "test_cases.json"
+        report = export_test_cases(
+            records=records,
+            graph_dir=graph_dir,
+            output_path=output_path,
+            graph_threshold=0.5,
+            node_threshold=0.5,
+            dataset_dir="dataset",
+            model_type="graphsage",
+        )
+
+        assert report["summary"]["node"] == {
+            "tp": 1, "fp": 1, "fn": 2, "tn": 1, "unlabeled": 0,
+        }
+        assert report["node_cases"]["tp"][0]["signature"] == "sig-tp"
+        assert report["node_cases"]["fp"][0]["signature"] == "sig-fp"
+        assert report["node_cases"]["fn"][0]["signature"] == "sig-fn"
+        assert report["node_cases"]["fn"][1]["export_error"] == "graph_missing"
+        assert report["summary"]["graph"]["tp"] == 1
+        assert report["summary"]["graph"]["fp"] == 1
+
+        saved = json.loads(output_path.read_text())
+        assert saved["thresholds"]["node"] == 0.5
+        assert len(saved["node_cases"]["fn"]) == 2
+        assert "tn" not in saved["node_cases"]
+    print("  ✓ Test TP/FP/FN cases are exported with signatures")
+
+
 def main():
     """Run all tests"""
     print("\n" + "="*60)
@@ -334,6 +402,7 @@ def main():
         test_metrics_confusion()
         test_scope()
         test_dataset_schema()
+        test_test_case_export()
 
         print("\n" + "="*60)
         print("✓ ALL TESTS PASSED")
