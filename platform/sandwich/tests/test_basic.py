@@ -243,6 +243,52 @@ def test_metrics_confusion():
     print("  ✓ Confusion-matrix counts are correct")
 
 
+def test_scope():
+    """Test that predict scope resolves graph slots and rejects mixed modes"""
+    import pickle
+    import tempfile
+
+    import networkx as nx
+
+    from sandwich.evaluation.methods.base import PreflightError
+    from sandwich.evaluation.scope import resolve
+
+    class Args:
+        pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        graph_dir = Path(tmp) / "graphs"
+        graph_dir.mkdir()
+        for slot in (1, 2, 3):
+            with open(graph_dir / f"slot_{slot}.pkl", "wb") as f:
+                pickle.dump(nx.MultiDiGraph(), f)
+
+        args = Args()
+        args.scope = "graph"
+        args.graph_dir = str(graph_dir)
+        args.slots = [2]
+        args.slot_start = None
+        args.slot_end = None
+        scope = resolve(args)
+        assert scope["slots"] == {2}
+        assert len(scope["graph_files"]) == 1
+
+        args.slots = []
+        args.slot_start = 2
+        args.slot_end = 3
+        assert resolve(args)["slots"] == {2, 3}
+
+        args.scope = "pyg-test"
+        args.slots = [1]
+        try:
+            resolve(args)
+            raise AssertionError("pyg-test 与 --slots 应互斥")
+        except PreflightError:
+            pass
+
+    print("  ✓ Predict scope resolves slots and enforces exclusive modes")
+
+
 def main():
     """Run all tests"""
     print("\n" + "="*60)
@@ -258,6 +304,7 @@ def main():
         test_case_pipeline()
         test_graph_inspect()
         test_metrics_confusion()
+        test_scope()
 
         print("\n" + "="*60)
         print("✓ ALL TESTS PASSED")

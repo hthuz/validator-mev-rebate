@@ -14,14 +14,19 @@ def register(subparsers):
     predict = actions.add_parser("predict", help="用指定方法推理并导出 cases（只读模型，不训练）")
     predict.add_argument("--method", required=True, choices=METHOD_CHOICES)
     predict.add_argument("--out", required=True, help="cases 输出路径（按 JSONL 落盘）")
+    predict.add_argument("--scope", choices=["graph", "pyg-test"], default="graph",
+                         help="graph: graph-dir 下全部图；pyg-test: 仅 PyG 数据集的 test split")
     predict.add_argument("--graph-dir", default="output/graphs")
-    predict.add_argument("--model-dir", default="output/gnn_models_simple")
     predict.add_argument("--dataset-dir", default="output/pyg_dataset")
-    predict.add_argument("--split", default="test", choices=["train", "test"])
+    predict.add_argument("--slots", nargs="+", type=int, default=[],
+                         help="只跑这些 slot，仅 --scope graph 可用")
+    predict.add_argument("--slot-start", type=int,
+                         help="起始 slot（含），仅 --scope graph 可用")
+    predict.add_argument("--slot-end", type=int,
+                         help="结束 slot（含），仅 --scope graph 可用")
+    predict.add_argument("--model-dir", default="output/gnn_models_simple")
     predict.add_argument("--threshold", type=float,
                          help="GNN 判定阈值，默认取训练时保存的 node 阈值")
-    predict.add_argument("--max-graphs", type=int, default=0,
-                         help="heuristic / ck 最多读取的图数量，0 表示全部")
     predict.set_defaults(handler=run_predict)
 
     compare = actions.add_parser("compare", help="比较多个方法的 cases")
@@ -49,17 +54,24 @@ def run_predict(args):
     from sandwich.evaluation import methods
     from sandwich.evaluation.cases import write_cases
     from sandwich.evaluation.methods.base import PreflightError
+    from sandwich.evaluation.scope import resolve
 
     module = methods.base.get(args.method)
     try:
-        ctx = module.preflight(args)
+        scope = resolve(args)
+        ctx = module.preflight(args, scope)
     except PreflightError as exc:
         print(f"[{args.method}] 预检失败：{exc}")
         return 2
 
     cases, skipped = module.predict(args, ctx)
 
-    meta = {"skipped_count": len(skipped), "skipped": skipped}
+    meta = {
+        "scope": scope["mode"],
+        "scoped_slots": len(scope["slots"]),
+        "skipped_count": len(skipped),
+        "skipped": skipped,
+    }
     if args.method == "gnn":
         meta.update({
             "model_dir": args.model_dir,
@@ -68,14 +80,13 @@ def run_predict(args):
             "threshold": ctx["threshold"],
             "threshold_source": ctx["threshold_source"],
         })
-        split = args.split
+        split = "test" if scope["mode"] == "pyg-test" else "all"
     else:
         meta["graph_dir"] = args.graph_dir
-        if args.max_graphs:
-            meta["max_graphs"] = args.max_graphs
         split = "all"
 
     path = write_cases(args.out, args.method, split, cases, meta)
+    print(f"[{args.method}] 范围={scope['mode']}（{len(scope['slots'])} 个 slot）")
     print(f"[{args.method}] 导出 {len(cases)} 条 cases -> {path}")
     if args.method == "gnn":
         print(f"[{args.method}] 阈值={ctx['threshold']}（来源：{ctx['threshold_source']}）")

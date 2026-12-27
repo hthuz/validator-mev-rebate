@@ -144,27 +144,41 @@ uv run python -m sandwich.cli visualize graph \
 
 ### Step 1：各方法导出 cases
 
+`predict` 的输入范围由 `--scope` 决定，两种模式互斥：
+
+| 模式 | 输入 | 说明 |
+|---|---|---|
+| `graph`（默认） | `--graph-dir` 下全部 `slot_*.pkl` | 可用 `--slots` / `--slot-start` / `--slot-end` 收窄 |
+| `pyg-test` | PyG 数据集的 test split | 范围由 `split.json` 决定，不能再叠加 slot 参数 |
+
+推荐用同一种模式导出三种方法，保证比较的是同一批 slot。
+
 ```bash
-# GNN：只读取 train gnn 产出的 best_model.pt
-uv run python -m sandwich.cli evaluate predict --method gnn \
-    --model-dir output/gnn_models_simple \
-    --dataset-dir output/pyg_dataset_balanced \
-    --graph-dir output/graphs \
-    --split test \
-    --out output/cases/gnn.test.jsonl
+# 模式一：只跑指定 slot（三种方法必须用同一组）
+for m in gnn heuristic ck; do
+  uv run python -m sandwich.cli evaluate predict --method $m \
+      --scope graph \
+      --slots 345600014 345600021 \
+      --model-dir output/gnn_models_simple \
+      --dataset-dir output/pyg_dataset_balanced \
+      --graph-dir output/graphs \
+      --out output/cases/$m.slots.jsonl
+done
 
-# 启发式规则
-uv run python -m sandwich.cli evaluate predict --method heuristic \
-    --graph-dir output/graphs \
-    --out output/cases/heuristic.all.jsonl
-
-# ClickHouse 标签（标签在构图阶段已写入图节点）
-uv run python -m sandwich.cli evaluate predict --method ck \
-    --graph-dir output/graphs \
-    --out output/cases/ck.all.jsonl
+# 模式二：只跑 PyG test split
+for m in gnn heuristic ck; do
+  uv run python -m sandwich.cli evaluate predict --method $m \
+      --scope pyg-test \
+      --model-dir output/gnn_models_simple \
+      --dataset-dir output/pyg_dataset_balanced \
+      --graph-dir output/graphs \
+      --out output/cases/$m.test.jsonl
+done
 ```
 
-每个方法只导出自己判为 sandwich 的交易，落成 `<method>.<split>.jsonl` 和同名 `.meta.json`（记录阈值、跳过原因等）。GNN 的阈值默认取 `test_results.json` 中训练时保存的 `node_threshold`，可用 `--threshold` 覆盖。
+每个方法只导出自己判为 sandwich 的交易，落成 `<method>.<scope>.jsonl` 和同名 `.meta.json`（记录 `scope`、覆盖 slot 数、阈值和跳过原因）。GNN 的阈值默认取 `test_results.json` 中训练时保存的 `node_threshold`，可用 `--threshold` 覆盖。
+
+注意 `--dataset-dir` 应与模型训练时一致：若模型在 `pyg_dataset_balanced` 上训练，`pyg-test` 模式也要指向同一目录，否则 test 集合不同。
 
 `predict` 会先做预检：模型文件是否存在、checkpoint 的 `args` 是否完整、模型的节点/边类型与特征维度是否和数据集一致。任何一项不满足会直接退出并给出可定位的原因，不会跑到一半失败。
 

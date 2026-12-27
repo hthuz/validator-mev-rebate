@@ -131,7 +131,7 @@ def _check_dataset(ids, processed_dir, node_types, edge_types, node_feature_dims
         raise PreflightError(f"图目录不存在: {graph_dir}")
 
 
-def preflight(args):
+def preflight(args, scope):
     checkpoint = _load_checkpoint(args.model_dir)
     config = checkpoint["args"]
     for key in ("model_type", "hidden_dim", "num_layers", "dropout"):
@@ -149,12 +149,14 @@ def preflight(args):
 
     with open(split_file, encoding="utf-8") as f:
         split = json.load(f)
-    if args.split not in split:
-        raise PreflightError(
-            f"split.json 中没有 `{args.split}`，可用: {sorted(split)}"
-        )
 
-    ids = split[args.split]
+    # pyg-test 模式只跑 test split；graph 模式覆盖所有已转换的图，再按 slot 过滤
+    ids = list(split["test"]) if scope["mode"] == "pyg-test" else (
+        list(split.get("train", [])) + list(split.get("test", []))
+    )
+    if not ids:
+        raise PreflightError("split.json 中没有可用的数据索引")
+
     _check_dataset(ids, processed_dir, node_types, edge_types, node_feature_dims, args.graph_dir)
 
     threshold, threshold_source = _resolve_threshold(args)
@@ -168,6 +170,7 @@ def preflight(args):
         "threshold_source": threshold_source,
         "node_types": node_types,
         "edge_types": edge_types,
+        "scope_slots": scope["slots"],
     }
 
 
@@ -187,11 +190,18 @@ def _node_probs(model, data):
 def predict(args, ctx):
     cases = []
     skipped = []
+    covered = set()
+    scope_slots = ctx["scope_slots"]
 
     for idx in ctx["ids"]:
         path = os.path.join(ctx["processed_dir"], f"data_{idx}.pt")
         data = torch.load(path, weights_only=False)
         slot = int(data.slot)
+
+        # graph 模式下数据集里可能有范围外的 slot，直接跳过
+        if slot not in scope_slots:
+            continue
+        covered.add(slot)
 
         graph_path = os.path.join(ctx["graph_dir"], f"slot_{slot}.pkl")
         if not os.path.exists(graph_path):
@@ -229,5 +239,9 @@ def predict(args, ctx):
                 position=int(attrs.get("position_in_slot", -1) or -1),
                 signer=str(attrs.get("signer", "")),
             ))
+
+    # 范围内的 slot 若没有对应的 PyG 数据，同样记录下来，避免静默少算
+    for slot in sorted(scope_slots - covered):
+        skipped.append({"slot": slot, "reason": "dataset_missing"})
 
     return cases, skipped
