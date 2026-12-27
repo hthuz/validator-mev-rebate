@@ -36,7 +36,7 @@ sandwich.cli
 ├── transform  pyg / balance / hard
 ├── train      gnn / ml
 ├── visualize  transaction / slot / graph / history / dataset
-└── evaluate   predict / compare / report
+└── evaluate   predict / heuristic / compare / report
 ```
 
 查看命令参数：

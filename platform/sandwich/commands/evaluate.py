@@ -29,6 +29,21 @@ def register(subparsers):
                          help="GNN 判定阈值，默认取训练时保存的 node 阈值")
     predict.set_defaults(handler=run_predict)
 
+    heuristic = actions.add_parser(
+        "heuristic", help="单独运行启发式规则，并与图标签对比打印指标"
+    )
+    heuristic.add_argument("--scope", choices=["graph", "pyg-test"], default="graph",
+                           help="graph: graph-dir 下全部图；pyg-test: 仅 PyG 数据集的 test split")
+    heuristic.add_argument("--graph-dir", default="output/graphs")
+    heuristic.add_argument("--dataset-dir", default="output/pyg_dataset")
+    heuristic.add_argument("--slots", nargs="+", type=int, default=[],
+                           help="只跑这些 slot，仅 --scope graph 可用")
+    heuristic.add_argument("--slot-start", type=int,
+                           help="起始 slot（含），仅 --scope graph 可用")
+    heuristic.add_argument("--slot-end", type=int,
+                           help="结束 slot（含），仅 --scope graph 可用")
+    heuristic.set_defaults(handler=run_heuristic)
+
     compare = actions.add_parser("compare", help="比较多个方法的 cases")
     compare.add_argument("--cases", nargs="+", required=True)
     compare.add_argument("--only", action="append", default=[],
@@ -48,6 +63,19 @@ def register(subparsers):
     report.add_argument("--window", type=int, default=15, help="同 mint 事件的位置窗口")
     report.add_argument("--out", help="明细 JSON 输出路径")
     report.set_defaults(handler=run_report)
+
+
+def run_heuristic(args):
+    from sandwich.evaluation.heuristic_eval import run
+    from sandwich.evaluation.methods.base import PreflightError
+    from sandwich.evaluation.scope import resolve
+
+    try:
+        scope = resolve(args)
+    except PreflightError as exc:
+        print(f"[heuristic] 预检失败：{exc}")
+        return 2
+    return run(args, scope)
 
 
 def run_predict(args):

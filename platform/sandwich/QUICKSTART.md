@@ -142,6 +142,33 @@ uv run python -m sandwich.cli visualize graph \
 2. `compare`：对多个方法的 cases 做集合比较
 3. `report`：把比较结果渲染成可人工检查的交易明细
 
+另外保留一个 `heuristic` 子命令，用于单独跑规则并直接看它相对标签的指标，不落盘。
+
+### Step 0：单独评估启发式规则
+
+```bash
+uv run python -m sandwich.cli evaluate heuristic \
+    --graph-dir output/graphs \
+    --slot-start 345600001 --slot-end 345600120
+```
+
+输出同时给出节点级和图级的混淆计数与 P/R/F1，标签来自构图阶段写入图内的 CK 结果：
+
+```text
+图数量: 114
+触发交易数: 46
+
+节点级（交易是否 sandwich，对比图内标签）:
+  TP=16 FP=30 FN=119 TN=18337
+  Accuracy=0.9919 Precision=0.348 Recall=0.119 F1=0.177
+
+图级（slot 是否含 sandwich，对比图内标签）:
+  TP=7 FP=4 FN=11 TN=92
+  Accuracy=0.8684 Precision=0.636 Recall=0.389 F1=0.483
+```
+
+范围参数与 `predict` 完全一致（`--scope`、`--slots`、`--slot-start/--slot-end`），检出结果与 `predict --method heuristic` 一一对应，只是这里额外打印指标。
+
 ### Step 1：各方法导出 cases
 
 `predict` 的输入范围由 `--scope` 决定，两种模式互斥：
@@ -270,6 +297,7 @@ uv run python -m sandwich.cli collect labels \
 | `visualize` | `graph` | 查看已构建图文件的详细数据 |
 | `visualize` | `history` / `dataset` | 训练曲线和数据集分析图 |
 | `evaluate` | `predict` | 用指定方法（gnn/heuristic/ck）导出 cases，不训练 |
+| `evaluate` | `heuristic` | 单独跑启发式规则并打印与标签对比的指标 |
 | `evaluate` | `compare` | 多方法 cases 的集合比较与指标 |
 | `evaluate` | `report` | 比较结果的交易明细 |
 

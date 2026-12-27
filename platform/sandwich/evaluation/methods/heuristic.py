@@ -4,28 +4,8 @@ import os
 import pickle
 
 from sandwich.evaluation.cases import Case
-from sandwich.evaluation.methods.base import PreflightError
+from sandwich.evaluation.scope import graph_files
 from sandwich.models.heuristic import detect_sandwich
-
-
-def _graph_files(args, scope):
-    """按范围拿到待处理的图文件。"""
-    if scope["mode"] == "graph":
-        return scope["graph_files"], []
-
-    files, missing = [], []
-    for slot in scope["slot_list"]:
-        path = os.path.join(args.graph_dir, f"slot_{slot}.pkl")
-        if os.path.exists(path):
-            files.append(path)
-        else:
-            missing.append(slot)
-    if not files:
-        raise PreflightError(
-            f"test split 的 slot 在 {args.graph_dir} 下都没有图文件，"
-            "请确认 graph-dir 与 dataset-dir 来自同一批数据"
-        )
-    return files, missing
 
 
 def _slot_of(graph, path):
@@ -37,7 +17,7 @@ def _slot_of(graph, path):
 
 
 def preflight(args, scope):
-    files, missing = _graph_files(args, scope)
+    files, missing = graph_files(args, scope)
     return {
         "files": files,
         "skipped": [{"slot": slot, "reason": "graph_missing"} for slot in missing],

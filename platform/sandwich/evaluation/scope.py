@@ -52,6 +52,26 @@ def pyg_test_slots(dataset_dir):
     return sorted(set(slots))
 
 
+def graph_files(args, scope):
+    """按范围返回待处理的图文件，以及缺图的 slot。"""
+    if scope["mode"] == "graph":
+        return scope["graph_files"], []
+
+    files, missing = [], []
+    for slot in scope["slot_list"]:
+        path = os.path.join(args.graph_dir, f"slot_{slot}.pkl")
+        if os.path.exists(path):
+            files.append(path)
+        else:
+            missing.append(slot)
+    if not files:
+        raise PreflightError(
+            f"test split 的 slot 在 {args.graph_dir} 下都没有图文件，"
+            "请确认 graph-dir 与 dataset-dir 来自同一批数据"
+        )
+    return files, missing
+
+
 def resolve(args):
     """按 --scope 计算本次预测的 slot 范围。"""
     if args.scope == "pyg-test":
