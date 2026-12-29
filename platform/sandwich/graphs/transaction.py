@@ -32,6 +32,7 @@ class TransactionGraphBuilder:
     SIGNER = "signer"           # Transaction signer (fee payer) wallet
     EXECUTES = "executes"       # Transaction executes a DEX swap event
     VIA = "via"                 # Swap event is served by a DEX program
+    TOUCHES = "touches"         # Transaction / swap touches a wallet, token account or mint
     PRECEDES = "precedes"       # Transaction ordering within a slot
 
     # Swap detection keywords (matched against decoded instruction name/type)
@@ -150,54 +151,37 @@ class TransactionGraphBuilder:
         self._add_transaction_entity_edges(G, parsed_tx, tx_id)
 
         # Add DEX swap event nodes (structured buy/sell events with amounts)
-        # if include_instructions:
-        #     self._add_swap_nodes(G, parsed_tx, tx_id)
+        if include_instructions:
+            self._add_swap_nodes(G, parsed_tx, tx_id)
 
         logger.info(f"Graph built: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
 
         return G
 
     def _add_transaction_entity_edges(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any], tx_id: str) -> None:
-        """Add transaction -> wallet/token_account/mint edges aggregating touched amounts.
+        """Add transaction -> wallet/token_account/mint edges for every entity it touches."""
+        touched: Set[str] = set()
 
-        Amounts come from the parsed token/SOL transfers, so every edge is grounded
-        in real on-chain data (no synthetic values).
-        """
-        touched: Dict[str, Dict[str, Any]] = {}
-
-        def record(addr, amount, is_inner=False):
+        def record(addr):
             if not addr or not G.has_node(addr):
                 return
             node_type = G.nodes[addr].get('node_type')
             if node_type == self.TRANSACTION or node_type == self.SWAP:
                 return
-            entry = touched.setdefault(addr, {'node_type': node_type, 'amount': 0, 'count': 0,
-                                              'inner': 0})
-            entry['amount'] += amount
-            entry['count'] += 1
-            entry['inner'] += 1 if is_inner else 0
+            touched.add(addr)
 
         for t in parsed_tx.get('token_transfers', []):
-            amount = self._to_int(t.amount)
-            record(t.source, amount, t.is_inner)
-            record(t.destination, amount, t.is_inner)
-            record(t.authority, 0, t.is_inner)
-            record(t.mint, amount, t.is_inner)
+            record(t.source)
+            record(t.destination)
+            record(t.authority)
+            record(t.mint)
 
         for s in parsed_tx.get('sol_transfers', []):
-            amount = self._to_int(s.lamports)
-            record(s.source, amount, s.is_inner)
-            record(s.destination, amount, s.is_inner)
+            record(s.source)
+            record(s.destination)
 
-        for addr, info in touched.items():
-            node_type = info['node_type'] or 'entity'
-            G.add_edge(
-                tx_id, addr,
-                edge_type=f"touches_{node_type}",
-                amount=info['amount'],
-                transfer_count=info['count'],
-                inner_count=info['inner'],
-            )
+        for addr in touched:
+            G.add_edge(tx_id, addr, edge_type=self.TOUCHES)
 
     def _add_swap_nodes(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any], tx_id: str) -> None:
         """Create a swap node per DEX swap instruction with grounded event features."""
@@ -263,21 +247,16 @@ class TransactionGraphBuilder:
                 G.add_edge(swap_id, program_id, edge_type=self.VIA)
 
             # swap -> token accounts / mints touched by this instruction's transfers
-            touched = {}
+            touched = set()
             for t in group:
                 for addr in (t.source, t.destination):
                     if addr and G.has_node(addr):
-                        touched.setdefault(addr, {'node_type': G.nodes[addr].get('node_type'), 'amount': 0})
-                        touched[addr]['amount'] += self._to_int(t.amount)
+                        touched.add(addr)
                 if t.mint and G.has_node(t.mint):
-                    touched.setdefault(t.mint, {'node_type': self.MINT, 'amount': 0})
-                    touched[t.mint]['amount'] += self._to_int(t.amount)
+                    touched.add(t.mint)
 
-            for addr, info in touched.items():
-                node_type = info['node_type'] or 'entity'
-                G.add_edge(swap_id, addr,
-                           edge_type=f"touches_{node_type}",
-                           amount=info['amount'])
+            for addr in touched:
+                G.add_edge(swap_id, addr, edge_type=self.TOUCHES)
 
     @staticmethod
     def _collect_numeric_args(args: Any) -> List[float]:

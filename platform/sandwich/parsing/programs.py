@@ -206,8 +206,13 @@ class InstructionFilter:
         # Skip token program transfer because they are handled by agnostic parser
         (TokenProgram.ID, TokenProgram.Instructions.TRANSFER),
         (TokenProgram.ID, TokenProgram.Instructions.TRANSFER_CHECKED),
+        (TokenProgram.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        # TODO: 这里是为了跳过WSOL ATA 可能的close无关语义，但是也要注意, 其他token 的ATA 创建/关闭操作，是否有可能影响sandwich attack检测？
+        (TokenProgram.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
         (Token2022Program.ID, Token2022Program.Instructions.TRANSFER),
         (Token2022Program.ID, Token2022Program.Instructions.TRANSFER_CHECKED),
+        (Token2022Program.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        (Token2022Program.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
         (SystemProgram.ID, SystemProgram.Instructions.TRANSFER),
         # Skip Associated Token Program (redundant with token balances)
         (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE),

@@ -68,11 +68,11 @@ class GraphConverter:
         ('swap', 'via', 'program'),
 
         # Transaction / swap directly touch the entities they involve
-        ('transaction', 'touches_wallet', 'wallet'),
-        ('transaction', 'touches_token_account', 'token_account'),
-        ('transaction', 'touches_mint', 'mint'),
-        ('swap', 'touches_token_account', 'token_account'),
-        ('swap', 'touches_mint', 'mint'),
+        ('transaction', 'touches', 'wallet'),
+        ('transaction', 'touches', 'token_account'),
+        ('transaction', 'touches', 'mint'),
+        ('swap', 'touches', 'token_account'),
+        ('swap', 'touches', 'mint'),
 
         # Transaction signer (fee payer). Attacker frontrun/backrun share a signer,
         # which is a real signal the GNN can exploit through message passing.
@@ -109,10 +109,10 @@ class GraphConverter:
         ('transaction', 'initiates', 'program'): ('program', 'initiates', 'transaction'),
         ('transaction', 'executes', 'swap'): ('swap', 'executes', 'transaction'),
         ('swap', 'via', 'program'): ('program', 'via', 'swap'),
-        ('transaction', 'touches_wallet', 'wallet'): ('wallet', 'touches_wallet', 'transaction'),
-        ('transaction', 'touches_token_account', 'token_account'):
-            ('token_account', 'touches_token_account', 'transaction'),
-        ('transaction', 'touches_mint', 'mint'): ('mint', 'touches_mint', 'transaction'),
+        ('transaction', 'touches', 'wallet'): ('wallet', 'touches', 'transaction'),
+        ('transaction', 'touches', 'token_account'):
+            ('token_account', 'touches', 'transaction'),
+        ('transaction', 'touches', 'mint'): ('mint', 'touches', 'transaction'),
         ('transaction', 'signer', 'wallet'): ('wallet', 'signer', 'transaction'),
     }
 
@@ -358,7 +358,7 @@ class GraphConverter:
         - mint   -> sorted positions of transactions touching that mint
 
         These are derived purely from existing graph structure (signer edges and
-        touches_mint edges), no synthetic values.
+        touches edges pointing at mint nodes), no synthetic values.
         """
         signers: Dict[str, List[int]] = {}
         mints: Dict[str, List[int]] = {}
@@ -373,7 +373,8 @@ class GraphConverter:
                 signers.setdefault(signer, []).append(pos)
 
             for _, dst, attrs in G.out_edges(node, data=True):
-                if attrs.get('edge_type') == 'touches_mint':
+                if (attrs.get('edge_type') == 'touches'
+                        and G.nodes[dst].get('node_type') == 'mint'):
                     mints.setdefault(dst, []).append(pos)
 
         for positions in signers.values():
@@ -414,7 +415,7 @@ class GraphConverter:
         mint_count = 0
         if ctx:
             for _, dst, attrs in G.out_edges(node, data=True):
-                if attrs.get('edge_type') == 'touches_mint' and dst in ctx['mints']:
+                if attrs.get('edge_type') == 'touches' and dst in ctx['mints']:
                     mint_count = max(mint_count, len(ctx['mints'][dst]))
 
         return [

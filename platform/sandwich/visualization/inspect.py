@@ -19,7 +19,7 @@ NODE_FIELDS = {
 DEFAULT_NODE_FIELDS = ["address", "label"]
 EDGE_FIELDS = [
     "amount", "gap", "instruction_type", "instruction_name",
-    "transfer_count", "outer_index", "depth",
+    "outer_index", "depth",
 ]
 
 

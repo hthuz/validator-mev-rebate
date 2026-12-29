@@ -39,7 +39,7 @@ class GraphVisualizer:
         'executes': '#6A1B9A',         # Deep purple (tx executes swap)
         'via': '#9575CD',              # Light purple (swap served by program)
         'precedes': '#37474F',         # Dark slate (tx ordering in slot)
-        'touches': '#90A4AE',          # Blue gray (tx/swap touches entity, touches_*)
+        'touches': '#90A4AE',          # Blue gray (tx/swap touches wallet/token_account/mint)
         'default': '#78909C'           # Gray
     }
 
@@ -242,23 +242,13 @@ class GraphVisualizer:
                                              markeredgecolor='#212121', markeredgewidth=1.2,
                                              label=f"node: {node_type}"))
         for edge_type, color in self.EDGE_COLORS.items():
-            if edge_type in ('default', 'touches') or edge_type not in present_edge_types:
+            if edge_type == 'default' or edge_type not in present_edge_types:
                 continue
             legend_handles.append(Line2D([0, 1], [0, 0], color=color, linewidth=2,
                                          linestyle=self.EDGE_STYLES[edge_type],
                                          marker='>', markersize=8,
                                          markerfacecolor=color, markeredgecolor=color,
                                          label=f"edge: {edge_type}"))
-
-        # touches_* edges share one colour, so they get a single grouped legend entry
-        if any(et and et.startswith('touches_') for et in present_edge_types):
-            color = self.EDGE_COLORS['touches']
-            legend_handles.append(Line2D([0, 1], [0, 0], color=color, linewidth=2,
-                                         linestyle=self.EDGE_STYLES['touches'],
-                                         marker='>', markersize=8,
-                                         markerfacecolor=color, markeredgecolor=color,
-                                         label="edge: touches_*"))
-
 
         if legend_handles:
             ax.legend(handles=legend_handles, loc='upper left', fontsize=10,
@@ -278,20 +268,12 @@ class GraphVisualizer:
         plt.close()
 
     def _edge_color(self, edge_type: str) -> str:
-        """Resolve drawing color for an edge type (supports dynamic touches_* types)"""
-        if edge_type in self.EDGE_COLORS:
-            return self.EDGE_COLORS[edge_type]
-        if edge_type and edge_type.startswith('touches_'):
-            return self.EDGE_COLORS['touches']
-        return self.EDGE_COLORS['default']
+        """Resolve drawing color for an edge type"""
+        return self.EDGE_COLORS.get(edge_type, self.EDGE_COLORS['default'])
 
     def _edge_style(self, edge_type: str):
-        """Resolve line style for an edge type (supports dynamic touches_* types)"""
-        if edge_type in self.EDGE_STYLES:
-            return self.EDGE_STYLES[edge_type]
-        if edge_type and edge_type.startswith('touches_'):
-            return self.EDGE_STYLES['touches']
-        return self.EDGE_STYLES['default']
+        """Resolve line style for an edge type"""
+        return self.EDGE_STYLES.get(edge_type, self.EDGE_STYLES['default'])
 
     @staticmethod
     def _node_label(node: Any, data: Dict[str, Any]) -> str:

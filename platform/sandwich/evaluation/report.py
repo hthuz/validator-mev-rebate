@@ -13,7 +13,8 @@ def _swap_list(graph, tx_node):
         swap_attrs = graph.nodes[swap]
         mints = {
             target for _, target, edge in graph.out_edges(swap, data=True)
-            if edge.get("edge_type") == "touches_mint"
+            if edge.get("edge_type") == "touches"
+            and graph.nodes[target].get("node_type") == "mint"
         }
         swaps.append({
             "kind": swap_attrs.get("swap_kind", "other"),

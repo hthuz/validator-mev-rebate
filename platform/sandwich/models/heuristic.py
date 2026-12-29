@@ -32,7 +32,8 @@ def _tx_swaps(G: nx.MultiDiGraph, tx: str) -> List[Tuple[str, float, Set[str]]]:
         volume = float(data.get('token_volume', 0) or 0)
         mints = {
             dst for _, dst, a in G.out_edges(swap, data=True)
-            if a.get('edge_type') == 'touches_mint'
+            if a.get('edge_type') == 'touches'
+            and G.nodes[dst].get('node_type') == 'mint'
         }
         result.append((kind, volume, mints))
     return result

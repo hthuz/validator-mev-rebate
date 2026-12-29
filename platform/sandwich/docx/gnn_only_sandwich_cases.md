@@ -189,7 +189,7 @@ token `CtTZo7y4tjHoTnL58iQ87iRVzz4gNSCLN1BU5PtBAtzq`（Raydium CLMM）。
 ## 5. 为什么 GNN 能逐笔命中、普通规则不行
 
 异构节点：`transaction / swap / wallet / token_account / program / mint`；
-关键边：`transaction executes swap`、`swap touches_mint`、`transaction signer wallet`、**`transaction precedes transaction`（双向）**、`wallet own token_account` 等，并对关键边做反向，让交易节点能收到消息。
+关键边：`transaction executes swap`、`swap touches mint`、`transaction signer wallet`、**`transaction precedes transaction`（双向）**、`wallet own token_account` 等，并对关键边做反向，让交易节点能收到消息。
 
 交易节点 14 维特征里对三明治最关键的：
 
@@ -210,7 +210,7 @@ swap 节点用 `dex_id`、`swap_kind` one-hot、`is_inner`、`token_volume/sol_v
 | Raydium CLMM 全部 `swap_kind='swap'` | 31 |
 | PumpSwap 名义反向 `sell→buy` | 20 |
 | Raydium AMM v4 无 IDL / `kind='other'` | 5 |
-| PumpFun 无 `touches_mint` 边 | 1 |
+| PumpFun 无 `touches`→mint 边 | 1 |
 | 混合 | 1 |
 
 ---
