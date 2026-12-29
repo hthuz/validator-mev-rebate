@@ -7,7 +7,7 @@ from pathlib import Path
 
 def _add_graph_options(parser):
     parser.add_argument("--output", help="输出 PNG 路径")
-    parser.add_argument("--layout", choices=["spring", "circular", "hierarchical"], default="spring")
+    parser.add_argument("--layout", choices=["spring", "circular", "hierarchical"], default="hierarchical")
     parser.add_argument("--node-size", type=int, default=800)
     parser.add_argument("--font-size", type=int, default=8)
     parser.add_argument("--no-labels", action="store_true", help="隐藏节点和边标签")
@@ -17,7 +17,7 @@ def register(subparsers):
     parser = subparsers.add_parser("visualize", help="可视化交易、Slot、训练历史或数据集")
     actions = parser.add_subparsers(dest="action", required=True)
 
-    transaction = actions.add_parser("transaction", help="可视化单笔交易图")
+    transaction = actions.add_parser("transaction", help="可视化单笔交易图，并导出同名 JSON 图数据")
     transaction.add_argument("--slot", type=int, required=True, help="交易所在 Slot")
     transaction.add_argument("--signature", required=True, help="交易签名")
     _add_graph_options(transaction)
@@ -81,6 +81,7 @@ def run_transaction(args):
     from sandwich.data.loader import TransactionDataLoader
     from sandwich.graphs.transaction import TransactionGraphBuilder
     from sandwich.parsing.transaction import TransactionParser
+    from sandwich.visualization.inspect import dump_graph
 
     parquet = f"block_{args.slot}.parquet"
     tx = TransactionDataLoader().get_transaction_by_signature(parquet, args.signature)
@@ -89,7 +90,22 @@ def run_transaction(args):
         return 1
     parsed = TransactionParser().parse_transaction(tx)
     graph = TransactionGraphBuilder().build_graph(parsed, include_instructions=True)
-    return _draw(graph, args, f"{args.signature[:8]}.png")
+
+    output = args.output or f"{args.signature[:8]}.png"
+    code = _draw(graph, args, output)
+    if code != 0:
+        return code
+
+    # 详细图数据与 PNG 同目录，文件名同主名，便于对照图片检查构图
+    json_path = Path(output).with_suffix(".json")
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(
+        json.dumps(dump_graph(graph, f"{parquet}#{args.signature}"),
+                   ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
+    print(f"Graph data saved to: {json_path}")
+    return 0
 
 
 def run_slot(args):

@@ -4,6 +4,7 @@ Graph visualization module
 from typing import Optional, Dict, Any
 import networkx as nx
 import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
 from matplotlib.lines import Line2D
 from pathlib import Path
 
@@ -15,31 +16,47 @@ logger = setup_logger(__name__)
 class GraphVisualizer:
     """Visualize transaction graphs"""
 
-    # Node color scheme
+    # Node color scheme: one saturated hue per type so nodes stay distinguishable
     NODE_COLORS = {
-        'transaction': '#E74C3C',      # Red
-        'wallet': '#FF6B6B',           # Light red
-        'token_account': '#4ECDC4',    # Teal
-        'mint': '#FFE66D',             # Yellow
-        'program': '#95E1D3',          # Green
-        'swap': '#9B59B6',             # Purple
-        'unknown': '#CCCCCC'           # Gray
+        'transaction': '#D32F2F',      # Red
+        'wallet': '#1565C0',           # Blue
+        'token_account': '#F57C00',    # Orange
+        'mint': '#FBC02D',             # Yellow
+        'program': '#2E7D32',          # Green
+        'swap': '#7B1FA2',             # Purple
+        'unknown': '#616161'           # Gray
     }
 
-    # Edge colors
+    # Edge colors: distinct hues per semantic group, paired with line styles below
     EDGE_COLORS = {
-        'transfer': '#E74C3C',         # Red (token transfer)
-        'sol_transfer': '#3498DB',     # Blue (SOL transfer)
-        'initiates': '#E67E22',        # Orange (tx initiates program)
-        'invoke': '#F39C12',           # Light orange (program invokes program, CPI)
-        'own': '#2ECC71',              # Green (ownership)
-        'has_mint': '#F39C12',         # Orange (mint association)
-        'signer': '#1ABC9C',           # Turquoise (tx signer/fee payer)
-        'executes': '#8E44AD',         # Dark purple (tx executes swap)
-        'via': '#C39BD3',              # Light purple (swap served by program)
-        'precedes': '#34495E',         # Dark slate (tx ordering in slot)
-        'touches': '#BDC3C7',          # Light gray (tx/swap touches entity, touches_*)
-        'default': '#95A5A6'           # Gray
+        'transfer': '#E91E63',         # Pink (token transfer)
+        'sol_transfer': '#039BE5',     # Blue (SOL transfer)
+        'initiates': '#F4511E',        # Deep orange (tx initiates program)
+        'invoke': '#FFA000',           # Amber (program invokes program, CPI)
+        'own': '#43A047',              # Green (ownership)
+        'has_mint': '#0097A7',         # Cyan (mint association)
+        'signer': '#00BFA5',           # Turquoise (tx signer/fee payer)
+        'executes': '#6A1B9A',         # Deep purple (tx executes swap)
+        'via': '#9575CD',              # Light purple (swap served by program)
+        'precedes': '#37474F',         # Dark slate (tx ordering in slot)
+        'touches': '#90A4AE',          # Blue gray (tx/swap touches entity, touches_*)
+        'default': '#78909C'           # Gray
+    }
+
+    # Edge line styles: second visual channel so edges sharing similar hues still differ
+    EDGE_STYLES = {
+        'transfer': 'solid',
+        'sol_transfer': 'solid',
+        'initiates': 'solid',
+        'invoke': (0, (6, 2)),         # long dash
+        'own': (0, (1, 1.5)),          # dotted
+        'has_mint': (0, (5, 1, 1, 1)), # dash-dot
+        'signer': (0, (3, 1.5)),       # short dash
+        'executes': 'solid',
+        'via': (0, (1, 1.5)),          # dotted
+        'precedes': (0, (5, 1, 1, 1)), # dash-dot
+        'touches': (0, (1, 1.5)),      # dotted
+        'default': 'solid'
     }
 
     def __init__(self):
@@ -98,34 +115,49 @@ class GraphVisualizer:
         for node_type, color in self.NODE_COLORS.items():
             nodes = [n for n, d in G.nodes(data=True) if d.get('node_type') == node_type]
             if nodes:
-                # Swap events are highlighted with a larger size and a dark border
+                # Swap events are highlighted with a larger size and a thick dark border
                 is_swap = node_type == 'swap'
-                nx.draw_networkx_nodes(G, pos, nodelist=nodes,
+                node_collection = nx.draw_networkx_nodes(
+                                      G, pos, nodelist=nodes,
                                       node_color=color,
                                       node_size=node_size * 1.6 if is_swap else node_size,
-                                      edgecolors='black' if is_swap else None,
-                                      linewidths=1.5 if is_swap else 0,
-                                      alpha=0.9, ax=ax)
+                                      edgecolors='#212121',
+                                      linewidths=2.0 if is_swap else 0.8,
+                                      alpha=1.0, ax=ax)
+                # Nodes sit above edges so crossing lines never hide node colors
+                node_collection.set_zorder(3)
 
-        # Draw edges grouped by resolved color (edge types like touches_* are dynamic)
-        edges_by_color = {}
+        # Draw edges grouped by (color, line style) so edges sharing a hue stay apart
+        edges_by_style = {}
         for u, v, k, d in G.edges(keys=True, data=True):
-            color = self._edge_color(d.get('edge_type', 'default'))
-            edges_by_color.setdefault(color, []).append((u, v, k))
+            edge_type = d.get('edge_type', 'default')
+            key_style = (self._edge_color(edge_type), self._edge_style(edge_type))
+            edges_by_style.setdefault(key_style, []).append((u, v, k))
 
-        for color, edges in edges_by_color.items():
-            nx.draw_networkx_edges(G, pos, edgelist=edges,
-                                  edge_color=color, arrows=True,
-                                  arrowsize=15, width=2, alpha=0.6,
-                                  connectionstyle='arc3,rad=0.1', ax=ax)
+        # Keep arrow heads outside the node markers so they stay visible
+        arrow_margin = int(node_size ** 0.5 / 2) + 4
+        for (color, linestyle), edges in edges_by_style.items():
+            edge_artists = nx.draw_networkx_edges(
+                                  G, pos, edgelist=edges,
+                                  edge_color=color, style=linestyle, arrows=True,
+                                  arrowstyle='-|>', arrowsize=25, width=2.2,
+                                  alpha=0.85, connectionstyle='arc3,rad=0.1',
+                                  node_size=node_size,
+                                  min_source_margin=arrow_margin,
+                                  min_target_margin=arrow_margin, ax=ax)
+            for artist in edge_artists:
+                artist.set_zorder(1)
 
         # Draw labels
         if show_labels:
             # Node labels (swap nodes show buy/sell/swap + DEX program name)
             node_labels = {node: self._node_label(node, data)
                           for node, data in G.nodes(data=True)}
-            nx.draw_networkx_labels(G, pos, node_labels, font_size=font_size,
-                                   font_weight='bold', ax=ax)
+            label_artists = nx.draw_networkx_labels(G, pos, node_labels, font_size=font_size,
+                                                   font_weight='bold', ax=ax)
+            # White halo keeps labels readable on the saturated node colors
+            for text in label_artists.values():
+                text.set_path_effects([pe.withStroke(linewidth=2.5, foreground='white')])
 
             # Edge labels (instruction names for invocations, swap relations)
             edge_labels = {}
@@ -207,12 +239,13 @@ class GraphVisualizer:
             if node_type in present_node_types:
                 legend_handles.append(Line2D([0], [0], marker='o', linestyle='',
                                              markersize=10, markerfacecolor=color,
-                                             markeredgecolor='black',
+                                             markeredgecolor='#212121', markeredgewidth=1.2,
                                              label=f"node: {node_type}"))
         for edge_type, color in self.EDGE_COLORS.items():
             if edge_type in ('default', 'touches') or edge_type not in present_edge_types:
                 continue
             legend_handles.append(Line2D([0, 1], [0, 0], color=color, linewidth=2,
+                                         linestyle=self.EDGE_STYLES[edge_type],
                                          marker='>', markersize=8,
                                          markerfacecolor=color, markeredgecolor=color,
                                          label=f"edge: {edge_type}"))
@@ -221,6 +254,7 @@ class GraphVisualizer:
         if any(et and et.startswith('touches_') for et in present_edge_types):
             color = self.EDGE_COLORS['touches']
             legend_handles.append(Line2D([0, 1], [0, 0], color=color, linewidth=2,
+                                         linestyle=self.EDGE_STYLES['touches'],
                                          marker='>', markersize=8,
                                          markerfacecolor=color, markeredgecolor=color,
                                          label="edge: touches_*"))
@@ -250,6 +284,14 @@ class GraphVisualizer:
         if edge_type and edge_type.startswith('touches_'):
             return self.EDGE_COLORS['touches']
         return self.EDGE_COLORS['default']
+
+    def _edge_style(self, edge_type: str):
+        """Resolve line style for an edge type (supports dynamic touches_* types)"""
+        if edge_type in self.EDGE_STYLES:
+            return self.EDGE_STYLES[edge_type]
+        if edge_type and edge_type.startswith('touches_'):
+            return self.EDGE_STYLES['touches']
+        return self.EDGE_STYLES['default']
 
     @staticmethod
     def _node_label(node: Any, data: Dict[str, Any]) -> str:

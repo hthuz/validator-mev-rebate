@@ -78,6 +78,23 @@ def describe(graph, source, node_limit=5, edge_limit=3):
     }
 
 
+def dump_graph(graph, source):
+    """导出完整图数据：图属性 + 全部节点/边的原始属性，便于离线分析。"""
+    return {
+        "path": str(source),
+        "attributes": dict(graph.graph),
+        "num_nodes": graph.number_of_nodes(),
+        "num_edges": graph.number_of_edges(),
+        "nodes": [
+            {"id": node, **attrs} for node, attrs in graph.nodes(data=True)
+        ],
+        "edges": [
+            {"from": start, "to": end, "key": key, **attrs}
+            for start, end, key, attrs in graph.edges(keys=True, data=True)
+        ],
+    }
+
+
 def format_report(report):
     """把 describe 的结果整理成可直接打印的文本。"""
     lines = [

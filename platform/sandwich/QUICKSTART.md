@@ -110,6 +110,7 @@ uv run python -m sandwich.cli visualize dataset \
     --output-dir output/dataset_analysis
 
 # 单笔交易图；按 --slot 直接定位 block_<slot>.parquet
+# 同时会在 PNG 同目录导出同名 JSON（完整节点/边属性），便于核对构图
 uv run python -m sandwich.cli visualize transaction \
     --slot 346464000 \
     --signature <transaction_signature> \
@@ -135,7 +136,7 @@ uv run python -m sandwich.cli visualize graph \
     --json output/graph_detail.json
 ```
 
-`--nodes` / `--edges` 表示每种类型展示的样例数，设成 0 表示全部。`visualize graph` 只读已保存的图，不会重新解析交易，适合核对构图结果和标签。
+`--nodes` / `--edges` 表示每种类型展示的样例数，设成 0 表示全部。`visualize graph` 只读已保存的图，不会重新解析交易，适合核对构图结果和标签。`visualize transaction` 会额外写一份同名 JSON（`--output` 的扩展名换成 `.json`，未指定 `--output` 时与默认 PNG 同目录）。
 
 ## 4. 多方法检测结果比较
 
@@ -256,7 +257,63 @@ uv run python -m sandwich.cli evaluate report \
 
 明细会列出候选交易自身的 swap，以及同一 mint 在 `--window` 个位置内的相关交易，并标注每笔被哪些方法检出，便于判断是漏检还是误报。
 
-## 5. 其他训练与转换命令
+## 5. GNN 检测解释
+
+`explain` 只读训练产物做分析，不训练、不改模型，用于回答"哪些特征影响最大""结果差在哪""这张图为什么被判为三明治"。三个子命令共用与 `evaluate predict` 相同的范围参数（`--scope`、`--slots`、`--slot-start/--slot-end`、`--model-dir`、`--dataset-dir`、`--graph-dir`），保证解释对象和评估对象是同一批数据。
+
+### 全局归因：置换重要性与关系消融
+
+```bash
+uv run python -m sandwich.cli explain importance \
+    --scope pyg-test \
+    --model-dir output/gnn_models_simple \
+    --dataset-dir output/pyg_dataset_balanced \
+    --output-dir output/explain/importance
+```
+
+做法是置换而非置零：单列特征在图内打乱、节点类型整块特征在图内打乱、边关系直接删除（训练时缺失边类型本来就用空边补齐）。这样避免 `position` 这类原始量级特征被置零后跑出训练分布、BatchNorm 反而让指标变好的假象。
+
+输出 `importance.json` 与 `importance.png`，含三组相对 baseline 的指标变化（正值表示该特征/类型/关系对检测有正贡献）：
+
+- `features`：每列特征被打乱后的 ΔnodeAP / ΔgraphAUC，按 ΔnodeAP 排序
+- `node_types`：整类节点特征被打乱后的变化
+- `edge_types`：单条关系删除后的变化，`ALL` 表示删掉全部边
+
+全量 test split 约需十几分钟；开发时用 `--limit 200 --repeat 1` 把耗时压到分钟级。开跑会打印变体数量与预计耗时，便于判断是否需要缩小批次。
+
+### 检测分布：分数、阈值与校准
+
+```bash
+uv run python -m sandwich.cli explain distribution \
+    --scope pyg-test \
+    --model-dir output/gnn_models_simple \
+    --dataset-dir output/pyg_dataset_balanced \
+    --output-dir output/explain/distribution
+```
+
+输出 `scores.json`、`threshold_sweep.csv`、`hist.png`、`pr_curve.png`、`calibration.png`。其中：
+
+- `scores.json` 记录图级/节点级的 AUC、AP、ECE，以及训练阈值下的混淆计数
+- `threshold_sweep.csv` 是 0.05–0.95 的阈值扫描表，可直接比较"训练阈值"与"本批次最佳 F1 阈值"
+- 校准图用来判断分数能否当置信度用（ECE 越小越可信）
+
+### 单 Slot 解释：GNNExplainer
+
+```bash
+uv run python -m sandwich.cli explain gnnexplainer \
+    --slot 345600067 \
+    --epochs 200 \
+    --top 10 \
+    --output-dir output/explain/gnnexplainer
+```
+
+对单个 slot 同时优化节点特征 mask 与边 mask，回答"模型判这个 slot 时主要看了哪些特征、依赖哪些关系"。输出 `slot_<slot>.json` 与 `slot_<slot>.png`：`features` 是各节点类型特征的 mask 重要度，`edges` 是各条关系的 mask 均值和最大值。
+
+注意：`--slot` 必须落在当前 `--scope` 内（`pyg-test` 模式下需属于 test split）；解释类别取模型自己的预测，图分与训练保存的图级阈值一起记录在 JSON 里。该子命令依赖 PyG >= 2.7 的异构 GNNExplainer 支持。
+
+局部解释和全局归因经常给出不同结论（例如某 slot 的 `swap` 特征很重要，但全局置换贡献接近 0），两者是互补视角：`importance` 看整体依赖，`gnnexplainer` 看单图证据。
+
+## 6. 其他训练与转换命令
 
 ```bash
 # MLP baseline；也可选 gcn、gat、gin
@@ -284,7 +341,7 @@ uv run python -m sandwich.cli collect labels \
     --max-slots 5
 ```
 
-## 6. 命令速查
+## 7. 命令速查
 
 | 命令组 | 子命令 | 职责 |
 |---|---|---|
@@ -303,6 +360,9 @@ uv run python -m sandwich.cli collect labels \
 | `evaluate` | `heuristic` | 单独跑启发式规则并打印与标签对比的指标 |
 | `evaluate` | `compare` | 多方法 cases 的集合比较与指标 |
 | `evaluate` | `report` | 比较结果的交易明细 |
+| `explain` | `importance` | 特征置换重要性与节点类型/关系消融 |
+| `explain` | `distribution` | 分数分布、PR 曲线、阈值扫描与校准 |
+| `explain` | `gnnexplainer` | 单 slot 的 GNNExplainer 图级解释（PyG>=2.7） |
 
 查看完整参数：
 
@@ -311,19 +371,20 @@ uv run python -m sandwich.cli --help
 uv run python -m sandwich.cli train gnn --help
 ```
 
-## 7. 代码结构与测试
+## 8. 代码结构与测试
 
 ```text
 sandwich/
 ├── cli.py                 # 统一入口
-├── commands/              # 五组命令的参数与分发
+├── commands/              # 六组命令的参数与分发
 ├── data/                  # 区块、标签、批处理、PyG 转换与采样
 ├── parsing/               # 交易、转账、指令、IDL 解析
 │   └── idls/              # 官方 IDL JSON
 ├── graphs/                # 交易图、Slot 图与图转换器
 ├── models/                # GNN、传统模型、启发式、损失与训练
 ├── evaluation/            # cases 格式、方法 adapter、比较与明细
-│   └── methods/           # gnn / heuristic / ck 三个推理 adapter
+│   ├── methods/           # gnn / heuristic / ck 三个推理 adapter
+│   └── explain/           # 归因、分布与 GNNExplainer 解释
 ├── visualization/         # 图、训练历史与数据集可视化
 └── tests/                 # 单元测试
 ```

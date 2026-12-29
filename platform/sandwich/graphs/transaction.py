@@ -150,8 +150,8 @@ class TransactionGraphBuilder:
         self._add_transaction_entity_edges(G, parsed_tx, tx_id)
 
         # Add DEX swap event nodes (structured buy/sell events with amounts)
-        if include_instructions:
-            self._add_swap_nodes(G, parsed_tx, tx_id)
+        # if include_instructions:
+        #     self._add_swap_nodes(G, parsed_tx, tx_id)
 
         logger.info(f"Graph built: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
 
