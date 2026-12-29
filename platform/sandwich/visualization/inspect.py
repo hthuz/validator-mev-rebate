@@ -4,7 +4,7 @@ from collections import Counter
 
 NODE_FIELDS = {
     "transaction": [
-        "signature", "signer", "position_in_slot", "is_sandwich",
+        "signer", "position_in_slot", "is_sandwich",
         "sandwich_role", "num_swaps", "num_transfers", "success",
     ],
     "swap": [

@@ -10,6 +10,18 @@ from log import setup_logger
 
 logger = setup_logger(__name__)
 
+TX_ID_PREFIX = "tx:"
+
+
+def tx_node_id(signature: str) -> str:
+    """Transaction node id（取签名全名，节点 id 本身即可回溯到链上交易）"""
+    return f"{TX_ID_PREFIX}{signature}"
+
+
+def signature_from_node(node_id: str) -> str:
+    """从交易节点 id 还原签名"""
+    return node_id[len(TX_ID_PREFIX):] if node_id.startswith(TX_ID_PREFIX) else ""
+
 
 class TransactionGraphBuilder:
     """Build graph representation of a transaction"""
@@ -105,11 +117,10 @@ class TransactionGraphBuilder:
             self._add_sol_transfer_to_graph(G, transfer)
 
         # Always add transaction node (even without instructions)
-        tx_id = f"tx:{signature[:16]}"
+        tx_id = tx_node_id(signature)
         if not G.has_node(tx_id):
             G.add_node(tx_id,
                       node_type=self.TRANSACTION,
-                      signature=signature,
                       label=f"TX:{signature[:8]}")
 
         # Per-transaction attributes used by node features
@@ -190,7 +201,7 @@ class TransactionGraphBuilder:
                 continue
 
             inner_str = f":{instruction.inner_index}" if instruction.inner_index is not None else ""
-            swap_id = f"swap:{signature[:16]}:{instruction.outer_index}{inner_str}"
+            swap_id = f"swap:{signature}:{instruction.outer_index}{inner_str}"
 
             # Transfers belonging to this outer instruction (real amounts)
             group = [t for t in token_transfers if t.instruction_index == instruction.outer_index]
@@ -414,11 +425,10 @@ class TransactionGraphBuilder:
         Creates program nodes and invoke edges (with instruction metadata on edges)
         """
         # Add transaction node as the root
-        tx_id = f"tx:{tx_signature[:16]}"
+        tx_id = tx_node_id(tx_signature)
         if not G.has_node(tx_id):
             G.add_node(tx_id,
                       node_type=self.TRANSACTION,
-                      signature=tx_signature,
                       label=f"TX:{tx_signature[:8]}")
 
         # Group instructions by outer_index to build tree

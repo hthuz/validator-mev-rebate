@@ -4,6 +4,8 @@ import json
 import os
 import pickle
 
+from sandwich.graphs.transaction import signature_from_node
+
 
 def _swap_list(graph, tx_node):
     swaps = []
@@ -35,7 +37,7 @@ def _mint_events(graph, mint, window, center_pos, flags):
         for swap in _swap_list(graph, tx_node):
             if mint not in swap["mints"]:
                 continue
-            sig = attrs.get("signature", "")
+            sig = signature_from_node(tx_node)
             events.append({
                 "pos": position,
                 "sig": sig,
@@ -73,7 +75,7 @@ def build(compare_payload, graph_dir, top=10, window=15):
         tx_node = next(
             (
                 node for node, attrs in graph.nodes(data=True)
-                if attrs.get("node_type") == "transaction" and attrs.get("signature") == case["sig"]
+                if attrs.get("node_type") == "transaction" and signature_from_node(node) == case["sig"]
             ),
             None,
         )

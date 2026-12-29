@@ -9,7 +9,7 @@ from typing import List, Dict, Any, Optional, Tuple
 import networkx as nx
 
 from sandwich.parsing.transaction import TransactionParser
-from sandwich.graphs.transaction import TransactionGraphBuilder
+from sandwich.graphs.transaction import TransactionGraphBuilder, tx_node_id
 from sandwich.data.loader import TransactionDataLoader
 from log import setup_logger
 
@@ -123,7 +123,7 @@ class SlotGraphBuilder:
 
                 # Add position metadata to transaction node
                 tx_signature = parsed_tx['signature']
-                tx_node_id = f"tx:{tx_signature[:16]}"
+                tx_id = tx_node_id(tx_signature)
 
                 # Merge nodes
                 for node, attrs in tx_graph.nodes(data=True):
@@ -147,18 +147,18 @@ class SlotGraphBuilder:
                             node_stats[node]['num_transactions'] += 1
 
                 # Add position to transaction node
-                if G.has_node(tx_node_id):
-                    G.nodes[tx_node_id]['position_in_slot'] = tx_idx
-                    G.nodes[tx_node_id]['block_time'] = tx.get('blockTime')
+                if G.has_node(tx_id):
+                    G.nodes[tx_id]['position_in_slot'] = tx_idx
+                    G.nodes[tx_id]['block_time'] = tx.get('blockTime')
                     # Propagate per-transaction attributes used by node features
                     instructions = parsed_tx.get('instructions', [])
-                    G.nodes[tx_node_id]['fee'] = parsed_tx.get('fee', 0)
-                    G.nodes[tx_node_id]['success'] = parsed_tx.get('success', True)
-                    G.nodes[tx_node_id]['num_transfers'] = parsed_tx.get('num_transfers', 0)
-                    G.nodes[tx_node_id]['num_instructions'] = len(instructions)
-                    G.nodes[tx_node_id]['num_token_transfers'] = parsed_tx.get('num_token_transfers', 0)
-                    G.nodes[tx_node_id]['num_sol_transfers'] = parsed_tx.get('num_sol_transfers', 0)
-                    G.nodes[tx_node_id]['num_swaps'] = sum(
+                    G.nodes[tx_id]['fee'] = parsed_tx.get('fee', 0)
+                    G.nodes[tx_id]['success'] = parsed_tx.get('success', True)
+                    G.nodes[tx_id]['num_transfers'] = parsed_tx.get('num_transfers', 0)
+                    G.nodes[tx_id]['num_instructions'] = len(instructions)
+                    G.nodes[tx_id]['num_token_transfers'] = parsed_tx.get('num_token_transfers', 0)
+                    G.nodes[tx_id]['num_sol_transfers'] = parsed_tx.get('num_sol_transfers', 0)
+                    G.nodes[tx_id]['num_swaps'] = sum(
                         1 for i in instructions if self.builder.is_swap_instruction(i)
                     )
 

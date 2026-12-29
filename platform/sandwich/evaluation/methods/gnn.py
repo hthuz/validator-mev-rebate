@@ -8,6 +8,7 @@ import torch
 
 from sandwich.evaluation.cases import Case
 from sandwich.evaluation.methods.base import PreflightError
+from sandwich.graphs.transaction import signature_from_node
 from sandwich.models.gnn import create_model
 
 CANONICAL_ORDER_KEY = "canonical_edge_order"
@@ -225,7 +226,7 @@ def predict(args, ctx):
             node for node, attrs in graph.nodes(data=True)
             if attrs.get("node_type") == "transaction"
         ]
-        sigs = [graph.nodes[node].get("signature", "") for node in tx_nodes]
+        sigs = [signature_from_node(node) for node in tx_nodes]
         dataset_rows = int(data["transaction"].x.shape[0])
         if len(sigs) != dataset_rows:
             skipped.append({

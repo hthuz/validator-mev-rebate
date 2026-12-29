@@ -210,7 +210,7 @@ def test_graph_inspect():
 
     graph = nx.MultiDiGraph()
     graph.graph.update({'graph_type': 'slot_merged', 'slot': 1, 'has_sandwich': True})
-    graph.add_node('tx:1', node_type='transaction', signature='A' * 88,
+    graph.add_node('tx:1', node_type='transaction',
                    is_sandwich=True, position_in_slot=0)
     graph.add_node('wallet:1', node_type='wallet', address='W' * 44)
     graph.add_edge('tx:1', 'wallet:1', key=0, edge_type='signer')
@@ -337,7 +337,6 @@ def test_test_case_export():
             graph.add_node(
                 f"tx:{signature}",
                 node_type="transaction",
-                signature=signature,
                 position_in_slot=index,
                 signer="signer-a",
             )

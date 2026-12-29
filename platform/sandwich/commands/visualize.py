@@ -36,9 +36,9 @@ def register(subparsers):
     graph.add_argument("--path", help="图文件路径，如 output/graphs/slot_345600014.pkl")
     graph.add_argument("--slot", type=int, help="按 slot 读取，需配合 --graph-dir")
     graph.add_argument("--graph-dir", default="output/graphs", help="--slot 使用的图目录")
-    graph.add_argument("--nodes", type=int, default=5,
+    graph.add_argument("--nodes", type=int, default=0,
                        help="每种节点类型展示的样例数，0 表示全部")
-    graph.add_argument("--edges", type=int, default=3,
+    graph.add_argument("--edges", type=int, default=0,
                        help="每种边类型展示的样例数，0 表示全部")
     graph.add_argument("--json", dest="json_out", help="把结构化结果写入 JSON")
     graph.set_defaults(handler=run_graph)
