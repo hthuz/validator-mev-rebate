@@ -15,7 +15,56 @@ from sandwich.models.metrics import compute_metrics
 
 
 def collate_hetero(data_list):
-    return Batch.from_data_list(data_list)
+    """Batch 异构子图，并保留 batch 内并非所有图都有的边类型。
+
+    PyG 的 Batch.from_data_list 只用第一张图的 store 建 batch：缺少某边类型的图
+    会被跳过，其边随后被丢弃（节点索引增量还会错位），导致同一张图在 batch 内
+    外的推理结果不同，训练/测试指标与单图推理对不上。
+    这里先给缺该边类型的图补一条 0->0 的占位边（索引增量只依赖节点数，与边数
+    无关），batch 之后再删除这些占位列并还原数据对象。
+    """
+    all_edge_types = {edge_type for data in data_list for edge_type in data.edge_types}
+    references = {}
+    for data in data_list:
+        for edge_type in data.edge_types:
+            references.setdefault(edge_type, data[edge_type])
+
+    padded = {}
+    for index, data in enumerate(data_list):
+        for edge_type in all_edge_types:
+            if edge_type in data.edge_types:
+                continue
+            src, _, dst = edge_type
+            if src not in data.node_types or dst not in data.node_types:
+                continue
+            for key, value in references[edge_type].items():
+                if not torch.is_tensor(value):
+                    continue
+                if key == 'edge_index':
+                    data[edge_type][key] = torch.zeros((2, 1), dtype=value.dtype)
+                else:
+                    data[edge_type][key] = value.new_zeros((1, *value.shape[1:]))
+            padded.setdefault(edge_type, []).append(index)
+
+    batch = Batch.from_data_list(data_list)
+
+    for edge_type, indices in padded.items():
+        counts = [data[edge_type].edge_index.size(1) for data in data_list]
+        keep = torch.ones(sum(counts), dtype=torch.bool)
+        start = 0
+        for index, count in enumerate(counts):
+            if index in indices:
+                keep[start + count - 1] = False
+            start += count
+        for key, value in batch[edge_type].items():
+            if not torch.is_tensor(value):
+                continue
+            dim = 1 if key == 'edge_index' else 0
+            batch[edge_type][key] = value.index_select(dim, keep.nonzero().view(-1))
+        for index in indices:
+            del data_list[index][edge_type]
+
+    return batch
 
 
 def prepare_batch(batch, device):

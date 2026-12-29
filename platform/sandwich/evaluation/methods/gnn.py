@@ -8,7 +8,6 @@ import torch
 
 from sandwich.evaluation.cases import Case
 from sandwich.evaluation.methods.base import PreflightError
-from sandwich.graphs.converter import GraphConverter
 from sandwich.models.gnn import create_model
 
 CANONICAL_ORDER_KEY = "canonical_edge_order"
@@ -33,17 +32,26 @@ def _load_checkpoint(model_dir):
 
 
 def _infer_architecture(state):
-    """从 state_dict 还原节点特征维度和边类型。
+    """从 state_dict 还原节点类型、特征维度和边类型。
 
-    边类型必须按训练时的规范顺序排列：节点 readout 按入边关系依次拼接，
-    顺序不一致会导致权重错位却不会报错。
+    顺序必须与训练时完全一致：
+    - 节点 readout 按 `incoming_relations` 依次拼接邻居池化结果，
+    - 图级统计特征按 `node_types` 顺序拼接,
+    顺序不一致会让权重与特征错位，且 load_state_dict 不会报错。
+
+    state_dict 中 `input_projs.*` 和 `convs.<...>` 的键顺序即 ModuleDict 的
+    注册顺序，也就是训练时传入的 node_types / edge_types 顺序，因此直接按
+    出现顺序还原，而不是重新排序。
     """
     node_feature_dims = {}
+    node_types = []
     for key, value in state.items():
         if key.startswith("input_projs.") and key.endswith(".0.weight"):
-            node_feature_dims[key.split(".")[1]] = value.shape[1]
+            node_type = key.split(".")[1]
+            node_feature_dims[node_type] = value.shape[1]
+            node_types.append(node_type)
 
-    present = set()
+    edge_types = []
     for key in state:
         if ".convs.<" not in key:
             continue
@@ -51,19 +59,16 @@ def _infer_architecture(state):
         for sep in ("___", "__"):
             parts = inner.split(sep)
             if len(parts) == 3:
-                present.add(tuple(parts))
+                edge_type = tuple(parts)
+                if edge_type not in edge_types:
+                    edge_types.append(edge_type)
                 break
 
-    canonical = list(GraphConverter.EDGE_TYPES)
-    for reverse in GraphConverter.REVERSE_EDGE_MAP.values():
-        if reverse not in canonical:
-            canonical.append(reverse)
-    return node_feature_dims, [edge for edge in canonical if edge in present]
+    return node_types, edge_types, node_feature_dims
 
 
 def _build_model(config, state):
-    node_feature_dims, edge_types = _infer_architecture(state)
-    node_types = [node for node in GraphConverter.NODE_TYPES if node in node_feature_dims]
+    node_types, edge_types, node_feature_dims = _infer_architecture(state)
     model = create_model(
         model_type=config["model_type"],
         node_types=node_types,
@@ -175,9 +180,14 @@ def preflight(args, scope):
 
 
 @torch.no_grad()
-def _node_probs(model, data):
+def _node_probs(model, data, edge_types=None):
     x_dict = {node: data[node].x for node in data.node_types if "x" in data[node]}
     edge_index_dict = {edge: data[edge].edge_index for edge in data.edge_types}
+    # 训练时 batch 里每条关系都存在（缺失的关系补空边），这里保持一致：
+    # 否则 Conv 的 bias/root 项不参与计算，同一张图在训练与推理中的分数会不同。
+    for edge_type in edge_types or []:
+        if edge_type not in edge_index_dict:
+            edge_index_dict[edge_type] = torch.zeros((2, 0), dtype=torch.long)
     batch_dict = {
         node: torch.zeros(data[node].x.shape[0], dtype=torch.long)
         for node in data.node_types
@@ -226,7 +236,7 @@ def predict(args, ctx):
             })
             continue
 
-        probs = _node_probs(ctx["model"], data)
+        probs = _node_probs(ctx["model"], data, ctx["edge_types"])
         for node, sig, prob in zip(tx_nodes, sigs, probs):
             if prob < ctx["threshold"]:
                 continue
