@@ -42,32 +42,42 @@ def predict_batch(model, graphs, edge_types, mutate=None):
     mutate(index, x_dict, edge_index_dict) 用于在推理前改写输入，是各类消融
     与置换分析的唯一入口。
     """
+def graph_inputs(data, edge_types):
+    """单张图的模型输入：给模型有而图里缺的边类型补空边，batch_dict 全零。"""
+    x_dict = {
+        node: data[node].x.clone()
+        for node in data.node_types
+        if "x" in data[node]
+    }
+    edge_index_dict = {
+        edge_type: data[edge_type].edge_index
+        for edge_type in data.edge_types
+    }
+    for edge_type in edge_types:
+        edge_index_dict.setdefault(edge_type, torch.zeros((2, 0), dtype=torch.long))
+    batch_dict = {
+        node: torch.zeros(x_dict[node].shape[0], dtype=torch.long)
+        for node in x_dict
+    }
+    return x_dict, edge_index_dict, batch_dict
+
+
+def predict_batch(model, graphs, edge_types, mutate=None):
+    """逐图推理，返回图级/节点级概率与原始标签。
+
+    mutate(index, x_dict, edge_index_dict) 用于在推理前改写输入，是各类消融
+    与置换分析的唯一入口。
+    """
     graph_probs, graph_labels = [], []
     node_probs, node_labels = [], []
 
     with torch.no_grad():
         for index, data in enumerate(graphs):
-            x_dict = {
-                node: data[node].x.clone()
-                for node in data.node_types
-                if "x" in data[node]
-            }
-            edge_index_dict = {
-                edge_type: data[edge_type].edge_index
-                for edge_type in data.edge_types
-            }
-            for edge_type in edge_types:
-                edge_index_dict.setdefault(
-                    edge_type, torch.zeros((2, 0), dtype=torch.long)
-                )
+            x_dict, edge_index_dict, batch_dict = graph_inputs(data, edge_types)
 
             if mutate is not None:
                 mutate(index, x_dict, edge_index_dict)
 
-            batch_dict = {
-                node: torch.zeros(x_dict[node].shape[0], dtype=torch.long)
-                for node in x_dict
-            }
             graph_logits, node_logits = model(x_dict, edge_index_dict, batch_dict)
 
             graph_probs.append(float(graph_logits.softmax(dim=1)[0, 1]))

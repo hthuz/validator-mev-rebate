@@ -1,4 +1,10 @@
-"""图级和交易节点级二分类指标。"""
+"""图级和交易节点级二分类指标。
+
+sklearn 在模块顶层导入：依赖缺失时应当立刻报错，而不是让 AUC 静默变成 0
+（两者外观一样，会让人误判成模型没有信号）。
+"""
+
+from sklearn.metrics import average_precision_score, roc_auc_score
 
 
 def compute_metrics(
@@ -35,14 +41,12 @@ def compute_metrics(
     metrics["graph_fn"] = fn
 
     try:
-        from sklearn.metrics import average_precision_score, roc_auc_score
-
         graph_prob = graph_probs[:, 1].detach().cpu().numpy()
         graph_true = graph_labels.detach().cpu().numpy()
         if len(set(graph_true.tolist())) > 1:
             metrics["graph_auc"] = float(roc_auc_score(graph_true, graph_prob))
             metrics["graph_pr_auc"] = float(average_precision_score(graph_true, graph_prob))
-    except Exception:
+    except ValueError:
         metrics["graph_auc"] = 0.0
         metrics["graph_pr_auc"] = 0.0
 
@@ -87,8 +91,6 @@ def compute_metrics(
         metrics["node_fn"] = fn
 
         try:
-            from sklearn.metrics import average_precision_score, roc_auc_score
-
             prob = node_probs[:, 1].detach().cpu().numpy()
             truth = labeled_node_labels.detach().cpu().numpy()
             if len(set(truth.tolist())) > 1:
@@ -97,7 +99,7 @@ def compute_metrics(
             else:
                 metrics["node_auc"] = 0.0
                 metrics["node_pr_auc"] = 0.0
-        except Exception:
+        except ValueError:
             metrics["node_auc"] = 0.0
             metrics["node_pr_auc"] = 0.0
     else:

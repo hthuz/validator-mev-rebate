@@ -159,6 +159,7 @@ def test_cli():
         ['evaluate', 'report', '--compare', 'compare.json'],
         ['explain', 'importance', '--scope', 'pyg-test', '--limit', '20'],
         ['explain', 'distribution', '--scope', 'pyg-test'],
+        ['explain', 'gnnexplainer', '--slot', '1'],
     ]
     for command in commands:
         args = parser.parse_args(command)

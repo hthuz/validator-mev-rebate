@@ -19,9 +19,10 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "python-socketio>=5.18.1",
     "requests>=2.31.0",
+    "scikit-learn>=1.5",
     "seaborn>=0.13.2",
-    "torch==2.3.0",
-    "torch-geometric==2.5.3",
+    "torch==2.6.0",
+    "torch-geometric==2.7.0",
     "tqdm>=4.70.1",
     "xgboost>=3.2.0",
 ]

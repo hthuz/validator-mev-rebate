@@ -5,7 +5,7 @@
 """
 
 
-def _add_scope_options(parser):
+def _add_scope_options(parser, with_limit=True):
     parser.add_argument("--model-dir", default="output/gnn_models_simple")
     parser.add_argument("--dataset-dir", default="output/pyg_dataset")
     parser.add_argument("--graph-dir", default="output/graphs")
@@ -17,8 +17,9 @@ def _add_scope_options(parser):
                         help="起始 slot（含），仅 --scope graph 可用")
     parser.add_argument("--slot-end", type=int,
                         help="结束 slot（含），仅 --scope graph 可用")
-    parser.add_argument("--limit", type=int, default=0,
-                        help="只分析前 N 张图（按 slot 排序）；0 表示全部，全量归因约需十几分钟")
+    if with_limit:
+        parser.add_argument("--limit", type=int, default=0,
+                            help="只分析前 N 张图（按 slot 排序）；0 表示全部，全量归因约需十几分钟")
 
 
 def register(subparsers):
@@ -41,6 +42,16 @@ def register(subparsers):
     _add_scope_options(distribution)
     distribution.add_argument("--output-dir", default="output/explain/distribution")
     distribution.set_defaults(handler=run_distribution)
+
+    gnnexplainer = actions.add_parser(
+        "gnnexplainer", help="用 GNNExplainer 解释单个 slot 的图级判定（PyG>=2.7）"
+    )
+    _add_scope_options(gnnexplainer, with_limit=False)
+    gnnexplainer.add_argument("--slot", type=int, required=True, help="要解释的 slot")
+    gnnexplainer.add_argument("--epochs", type=int, default=200, help="mask 优化轮数")
+    gnnexplainer.add_argument("--top", type=int, default=10, help="打印/绘图的条数")
+    gnnexplainer.add_argument("--output-dir", default="output/explain/gnnexplainer")
+    gnnexplainer.set_defaults(handler=run_gnnexplainer)
 
 
 def _preflight(args):
@@ -87,4 +98,23 @@ def run_distribution(args):
         f"\n结果已保存: {args.output_dir}/scores.json, threshold_sweep.csv, "
         "hist.png, pr_curve.png, calibration.png"
     )
+    return 0
+
+
+def run_gnnexplainer(args):
+    from sandwich.evaluation.explain.gnnexplainer import analyze, format_summary
+    from sandwich.evaluation.methods.base import PreflightError
+
+    ctx = _preflight(args)
+    if ctx is None:
+        return 2
+
+    try:
+        payload = analyze(args, ctx)
+    except PreflightError as exc:
+        print(f"[explain] {exc}")
+        return 2
+
+    print(format_summary(payload))
+    print(f"\n结果已保存: {args.output_dir}/slot_{args.slot}.json, slot_{args.slot}.png")
     return 0
