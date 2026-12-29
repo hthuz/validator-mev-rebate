@@ -4,9 +4,7 @@ Graph builder for constructing transaction graphs from parsed data
 from typing import List, Dict, Any, Set, Tuple
 import networkx as nx
 
-from sandwich.parsing.transfers import (
-    TokenTransfer, SolTransfer, AssociatedTokenAccountCreation, TokenAccountClose
-)
+from sandwich.parsing.transfers import TokenTransfer, SolTransfer
 from sandwich.parsing.instructions import InstructionCall
 from log import setup_logger
 
@@ -95,17 +93,8 @@ class TransactionGraphBuilder:
         # Build decimals lookup from token balances
         self.decimals_lookup = self._build_decimals_lookup(parsed_tx)
 
-        # Build account-mint relationships from preTokenBalances/postTokenBalances
-        self._build_account_mint_relationships(G, parsed_tx)
-
-        # Add ATA creations (creates own and has_mint edges)
-        for ata in parsed_tx.get('ata_creations', []):
-            self._add_ata_creation_to_graph(G, ata)
-
-        # closeAccount 的 owner 字段同样给出 token account 归属。WSOL 包装账户常在
-        # 同一交易内开/关且不落在 pre/post balance 里，只能从这里拿到 own 关系。
-        for close in parsed_tx.get('account_closes', []):
-            self._add_account_close_to_graph(G, close)
+        # wallet -> token account -> mint 关系（指令与余额的统一汇总结果）
+        self._add_token_account_relations(G, parsed_tx)
 
         # Add token transfers
         for transfer in parsed_tx.get('token_transfers', []):
@@ -309,137 +298,47 @@ class TransactionGraphBuilder:
 
         return decimals_lookup
 
-    def _build_account_mint_relationships(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any]):
+    def _add_token_account_relations(self, G: nx.MultiDiGraph, parsed_tx: Dict[str, Any]) -> None:
         """
-        Build token account and mint relationships from preTokenBalances/postTokenBalances
+        添加 token account / wallet / mint 节点，以及 own、has_mint 边
 
-        Uses account balance data to infer:
-        - Token account nodes
-        - Mint nodes
-        - has_mint edges (token_account -> mint)
-        - own edges (wallet -> token_account) if owner is available
+        关系来自 TokenAccountParser 的汇总结果（ATA create、initializeAccount、
+        closeAccount 与 pre/post token balances），同一账户只会出现一次。
         """
-        account_keys = parsed_tx.get('account_keys', [])
-        pre_balances = parsed_tx.get('pre_token_balances', [])
-        post_balances = parsed_tx.get('post_token_balances', [])
-
-        # Combine pre and post balances to get all accounts
-        all_balances = {}
-        for balance in pre_balances + post_balances:
-            account_index = balance.get('accountIndex')
-            if account_index is None or account_index >= len(account_keys):
-                continue
-
-            account_address = account_keys[account_index]
-            mint = balance.get('mint')
-            owner = balance.get('owner')
-
-            if account_address and mint:
-                all_balances[account_address] = {
-                    'mint': mint,
-                    'owner': owner
-                }
-
-        # Create nodes and edges
-        for account_address, info in all_balances.items():
-            mint = info['mint']
-            owner = info.get('owner')
-
-            # Add token account node (use address as ID)
-            if not G.has_node(account_address):
-                G.add_node(account_address,
+        for relation in parsed_tx.get('token_accounts', []):
+            account = relation.account
+            if not G.has_node(account):
+                G.add_node(account,
                           node_type=self.TOKEN_ACCOUNT,
-                          address=account_address,
-                          label=f"TA:{account_address[:8]}")
+                          address=account,
+                          label=f"TA:{account[:8]}")
 
-            # Add mint node (use address as ID)
-            if not G.has_node(mint):
-                G.add_node(mint,
-                          node_type=self.MINT,
-                          address=mint,
-                          label=f"Mint:{mint[:8]}")
+            if relation.mint:
+                if not G.has_node(relation.mint):
+                    G.add_node(relation.mint,
+                              node_type=self.MINT,
+                              address=relation.mint,
+                              label=f"Mint:{relation.mint[:8]}")
+                G.add_edge(account, relation.mint, edge_type=self.HAS_MINT)
 
-            # Add has_mint edge
-            if not G.has_edge(account_address, mint):
-                G.add_edge(account_address, mint, edge_type=self.HAS_MINT)
-
-            # Add owner relationship if available
-            if owner:
-                if not G.has_node(owner):
-                    G.add_node(owner,
+            if relation.wallet:
+                if not G.has_node(relation.wallet):
+                    G.add_node(relation.wallet,
                               node_type=self.WALLET,
-                              address=owner,
-                              label=f"Wallet:{owner[:8]}")
-
-                # Add own edge
-                self._add_own_edge(G, owner, account_address)
-
-    def _add_ata_creation_to_graph(self, G: nx.MultiDiGraph, ata: AssociatedTokenAccountCreation):
-        """
-        Add Associated Token Account creation to graph
-
-        Creates:
-        - Token account node
-        - Wallet (owner) node
-        - Mint node
-        - OWN edge: wallet -> token account
-        - HAS_MINT edge: token account -> mint
-        """
-        # Add token account node
-        if not G.has_node(ata.account):
-            G.add_node(ata.account,
-                      node_type=self.TOKEN_ACCOUNT,
-                      address=ata.account,
-                      label=f"TA:{ata.account[:8]}")
-
-        # Add wallet node
-        if not G.has_node(ata.wallet):
-            G.add_node(ata.wallet,
-                      node_type=self.WALLET,
-                      address=ata.wallet,
-                      label=f"Wallet:{ata.wallet[:8]}")
-
-        # Add mint node
-        if not G.has_node(ata.mint):
-            G.add_node(ata.mint,
-                      node_type=self.MINT,
-                      address=ata.mint,
-                      label=f"Mint:{ata.mint[:8]}")
-
-        # Add OWN edge: wallet -> token account
-        self._add_own_edge(G, ata.wallet, ata.account)
-
-        # Add HAS_MINT edge: token account -> mint
-        if not G.has_edge(ata.account, ata.mint):
-            G.add_edge(ata.account, ata.mint, edge_type=self.HAS_MINT)
+                              address=relation.wallet,
+                              label=f"Wallet:{relation.wallet[:8]}")
+                self._add_own_edge(G, relation.wallet, account)
 
     def _add_own_edge(self, G: nx.MultiDiGraph, owner: str, account: str) -> None:
         """Add wallet -> token account ownership, keeping a single own edge.
 
-        The same relation is derivable from token balances, the ATA create
-        instruction and the closeAccount instruction, so the sources are unioned
-        instead of producing parallel edges.
+        The relation can be backed by several sources (balances, ATA create,
+        initializeAccount, closeAccount), so it is added only once.
         """
         existing = G.get_edge_data(owner, account) or {}
         if any(attrs.get('edge_type') == self.OWN for attrs in existing.values()):
             return
         G.add_edge(owner, account, edge_type=self.OWN)
-
-    def _add_account_close_to_graph(self, G: nx.MultiDiGraph, close: TokenAccountClose) -> None:
-        """Add the owner -> token account edge from a closeAccount instruction"""
-        if not G.has_node(close.account):
-            G.add_node(close.account,
-                      node_type=self.TOKEN_ACCOUNT,
-                      address=close.account,
-                      label=f"TA:{close.account[:8]}")
-
-        if not G.has_node(close.owner):
-            G.add_node(close.owner,
-                      node_type=self.WALLET,
-                      address=close.owner,
-                      label=f"Wallet:{close.owner[:8]}")
-
-        self._add_own_edge(G, close.owner, close.account)
 
     def _add_token_transfer_to_graph(self, G: nx.MultiDiGraph, transfer: TokenTransfer):
         """Add token transfer edge to graph (nodes/relationships created from token balances)"""
@@ -449,7 +348,7 @@ class TransactionGraphBuilder:
         dest_address = transfer.destination
 
         # Ensure nodes exist (fallback if not in token balances)
-        # token account nodes should already exist from _build_account_mint_relationships
+        # token account nodes should already exist from _add_token_account_relations
         if not G.has_node(source_address):
             G.add_node(source_address,
                     #   node_type=self.TOKEN_ACCOUNT,

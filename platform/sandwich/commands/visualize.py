@@ -23,7 +23,7 @@ def register(subparsers):
     _add_graph_options(transaction)
     transaction.set_defaults(handler=run_transaction)
 
-    slot = actions.add_parser("slot", help="可视化 Slot 内的交易子图")
+    slot = actions.add_parser("slot", help="可视化 Slot 内的交易子图，并导出同名 JSON 图数据")
     slot.add_argument("--slot", type=int, required=True)
     slot.add_argument("--start-index", type=int, default=0, help="起始交易下标（包含）")
     slot.add_argument("--end-index", type=int, default=10, help="结束交易下标（不包含）")
@@ -77,11 +77,23 @@ def _draw(graph, args, default_output):
     return 0
 
 
+def _dump_graph_json(graph, output, source):
+    """详细图数据与 PNG 同目录，文件名同主名，便于对照图片检查构图"""
+    from sandwich.visualization.inspect import dump_graph
+
+    json_path = Path(output).with_suffix(".json")
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(
+        json.dumps(dump_graph(graph, source), ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
+    print(f"Graph data saved to: {json_path}")
+
+
 def run_transaction(args):
     from sandwich.data.loader import TransactionDataLoader
     from sandwich.graphs.transaction import TransactionGraphBuilder
     from sandwich.parsing.transaction import TransactionParser
-    from sandwich.visualization.inspect import dump_graph
 
     parquet = f"block_{args.slot}.parquet"
     tx = TransactionDataLoader().get_transaction_by_signature(parquet, args.signature)
@@ -96,15 +108,7 @@ def run_transaction(args):
     if code != 0:
         return code
 
-    # 详细图数据与 PNG 同目录，文件名同主名，便于对照图片检查构图
-    json_path = Path(output).with_suffix(".json")
-    json_path.parent.mkdir(parents=True, exist_ok=True)
-    json_path.write_text(
-        json.dumps(dump_graph(graph, f"{parquet}#{args.signature}"),
-                   ensure_ascii=False, indent=2, default=str),
-        encoding="utf-8",
-    )
-    print(f"Graph data saved to: {json_path}")
+    _dump_graph_json(graph, output, f"{parquet}#{args.signature}")
     return 0
 
 
@@ -120,8 +124,16 @@ def run_slot(args):
         slot=args.slot,
         include_instructions=args.include_instructions,
     )
-    output = f"slot_{args.slot}_{args.start_index}-{args.end_index}.png"
-    return _draw(graph, args, output)
+    output = args.output or f"slot_{args.slot}_{args.start_index}-{args.end_index}.png"
+    code = _draw(graph, args, output)
+    if code != 0:
+        return code
+
+    _dump_graph_json(
+        graph, output,
+        f"block_{args.slot}.parquet#tx[{args.start_index}:{args.end_index}]",
+    )
+    return 0
 
 
 def run_graph(args):

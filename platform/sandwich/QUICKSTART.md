@@ -116,7 +116,7 @@ uv run python -m sandwich.cli visualize transaction \
     --signature <transaction_signature> \
     --output output/transaction.png
 
-# Slot 中前 10 笔交易的子图
+# Slot 中前 10 笔交易的子图（同样导出同名 JSON）
 uv run python -m sandwich.cli visualize slot \
     --slot 345600001 \
     --start-index 0 \
@@ -136,7 +136,7 @@ uv run python -m sandwich.cli visualize graph \
     --json output/graph_detail.json
 ```
 
-`--nodes` / `--edges` 表示每种类型展示的样例数，设成 0 表示全部。`visualize graph` 只读已保存的图，不会重新解析交易，适合核对构图结果和标签。`visualize transaction` 会额外写一份同名 JSON（`--output` 的扩展名换成 `.json`，未指定 `--output` 时与默认 PNG 同目录）。
+`--nodes` / `--edges` 表示每种类型展示的样例数，设成 0 表示全部。`visualize graph` 只读已保存的图，不会重新解析交易，适合核对构图结果和标签。`visualize transaction` 和 `visualize slot` 都会额外写一份同名 JSON（`--output` 的扩展名换成 `.json`，未指定 `--output` 时与默认 PNG 同目录）。
 
 ## 4. 多方法检测结果比较
 

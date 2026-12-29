@@ -5,6 +5,7 @@ from typing import Dict, Any, List
 
 from sandwich.parsing.transfers import AgnosticParser, TokenTransfer, SolTransfer
 from sandwich.parsing.instructions import InstructionParser, InstructionCall
+from sandwich.parsing.token_accounts import TokenAccountParser
 from log import setup_logger
 
 logger = setup_logger(__name__)
@@ -20,6 +21,7 @@ class TransactionParser:
     def __init__(self):
         self.agnostic_parser = AgnosticParser()
         self.instruction_parser = InstructionParser()
+        self.token_account_parser = TokenAccountParser()
         logger.info("Initialized TransactionParser")
 
     def parse_transaction(self, tx: Dict[str, Any]) -> Dict[str, Any]:
@@ -37,8 +39,7 @@ class TransactionParser:
                 'token_transfers': [TokenTransfer, ...],
                 'sol_transfers': [SolTransfer, ...],
                 'instructions': [InstructionCall, ...],
-                'ata_creations': [AssociatedTokenAccountCreation, ...],
-                'account_closes': [TokenAccountClose, ...],
+                'token_accounts': [TokenAccountRelation, ...],
                 'fee': int,
                 'success': bool
             }
@@ -60,19 +61,21 @@ class TransactionParser:
         )
         token_transfers = agnostic_results['token_transfers']
         sol_transfers = agnostic_results['sol_transfers']
-        ata_creations = agnostic_results['ata_creations']
-        account_closes = agnostic_results['account_closes']
+
+        # wallet -> token account -> mint 关系：指令与 pre/post balances 统一汇总去重
+        meta = tx.get('meta', {})
+        pre_token_balances = meta.get('preTokenBalances', [])
+        post_token_balances = meta.get('postTokenBalances', [])
+        token_accounts = self.token_account_parser.parse(
+            outer_instructions, inner_instructions, account_keys,
+            pre_token_balances, post_token_balances
+        )
 
         # Parse all instructions (complete execution trace)
         instructions = self.instruction_parser.parse_transaction(
             signature, outer_instructions, inner_instructions, account_keys,
-            ata_creations=ata_creations
+            token_accounts=token_accounts
         )
-
-        # Extract token balances
-        meta = tx.get('meta', {})
-        pre_token_balances = meta.get('preTokenBalances', [])
-        post_token_balances = meta.get('postTokenBalances', [])
 
         # Total transfers count
         total_transfers = len(token_transfers) + len(sol_transfers)
@@ -81,7 +84,7 @@ class TransactionParser:
             f"Transaction {signature}: "
             f"{len(token_transfers)} token transfers, "
             f"{len(sol_transfers)} SOL transfers, "
-            f"{len(ata_creations)} ATA creations, "
+            f"{len(token_accounts)} token account relations, "
             f"{len(instructions)} instructions"
         )
 
@@ -91,18 +94,17 @@ class TransactionParser:
             'account_keys': account_keys,
             'token_transfers': token_transfers,
             'sol_transfers': sol_transfers,
-            'ata_creations': ata_creations,
-            'account_closes': account_closes,
+            'token_accounts': token_accounts,
             'instructions': instructions,
             'pre_token_balances': pre_token_balances,
             'post_token_balances': post_token_balances,
             'num_transfers': total_transfers,
             'num_token_transfers': len(token_transfers),
             'num_sol_transfers': len(sol_transfers),
-            'num_ata_creations': len(ata_creations),
+            'num_token_accounts': len(token_accounts),
             'num_instructions': len(instructions),
-            'fee': tx.get('meta', {}).get('fee', 0),
-            'success': tx.get('meta', {}).get('err') is None
+            'fee': meta.get('fee', 0),
+            'success': meta.get('err') is None
         }
 
     def _extract_account_keys(self, message: Dict[str, Any]) -> List[str]:

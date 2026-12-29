@@ -215,17 +215,20 @@ class InstructionFilter:
         # (Token2022Program.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
         (SystemProgram.ID, SystemProgram.Instructions.TRANSFER),
         # Skip Associated Token Program (redundant with token balances)
-        (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE),
-        (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE_IDEMPOTENT),
         (MemoProgram.ID, None),  # Skip all memo instructions
     }
 
     # 只有作用在「本交易内新建的 WSOL ATA」上时才跳过的指令：
     # 它们只是 SOL 与 WSOL 之间的包装/赎回，不携带 sandwich 语义。
     WSOL_CONVERSION_INSTRUCTIONS = {
+        (SystemProgram.ID, SystemProgram.Instructions.CREATE_ACCOUNT_WITH_SEED),
+        (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE),
+        (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE_IDEMPOTENT),
         (TokenProgram.ID, TokenProgram.Instructions.SYNC_NATIVE),
-        (Token2022Program.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        (TokenProgram.ID, TokenProgram.Instructions.INITIALIZE_ACCOUNT),
         (TokenProgram.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
+        (Token2022Program.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        (Token2022Program.ID, TokenProgram.Instructions.INITIALIZE_ACCOUNT),
         (Token2022Program.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
     }
 
@@ -252,18 +255,17 @@ class InstructionFilter:
         return False
 
     @staticmethod
-    def should_skip_wsol_conversion(call, ata_creations) -> bool:
+    def should_skip_wsol_conversion(call, token_accounts) -> bool:
         """
-        跳过作用在本交易新建 WSOL ATA 上的 syncNative / closeAccount
+        跳过作用在本交易新建 WSOL token account 上的 syncNative / closeAccount
 
-        WSOL 账户由本交易的 AssociatedTokenProgram create 指令建立且 mint 为
-        WSOL 时，这两个指令只是把 SOL 包装成 WSOL（或关掉包装账户），与
-        sandwich 的检测目标无关。token transfer 不在此列：WSOL 转账本身是
-        真实的资金流，不能丢。
+        token account 的 mint 为 WSOL、且由本交易的 create / initializeAccount 建立时，
+        这两个指令只是把 SOL 包装成 WSOL（或关掉包装账户），与 sandwich 的检测目标
+        无关。token transfer 不在此列：WSOL 转账本身是真实的资金流，不能丢。
 
         Args:
             call: InstructionCall（读取 program_id / instruction_type / accounts）
-            ata_creations: 本交易解析出的 ATA 创建记录（含 account / mint）
+            token_accounts: 本交易的 wallet -> token account -> mint 关系
 
         Returns:
             True if the instruction only wraps/unwraps WSOL
@@ -273,8 +275,8 @@ class InstructionFilter:
             return False
 
         wsol_accounts = {
-            creation.account for creation in ata_creations
-            if creation.mint == NativeMint.WSOL
+            relation.account for relation in token_accounts
+            if relation.mint == NativeMint.WSOL and relation.created_in_tx
         }
         return any(account in wsol_accounts for account in call.accounts)
 
