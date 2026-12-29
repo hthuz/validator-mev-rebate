@@ -127,21 +127,25 @@ class GraphVisualizer:
                 # Nodes sit above edges so crossing lines never hide node colors
                 node_collection.set_zorder(3)
 
-        # Draw edges grouped by (color, line style) so edges sharing a hue stay apart
+        # Draw edges grouped by (color, line style, curvature): edges sharing endpoints
+        # get different rad values so parallel edges fan out instead of overlapping
+        curvatures = self._edge_curvatures(G)
         edges_by_style = {}
         for u, v, k, d in G.edges(keys=True, data=True):
             edge_type = d.get('edge_type', 'default')
-            key_style = (self._edge_color(edge_type), self._edge_style(edge_type))
-            edges_by_style.setdefault(key_style, []).append((u, v, k))
+            style_key = (self._edge_color(edge_type), self._edge_style(edge_type),
+                         curvatures[(u, v, k)])
+            edges_by_style.setdefault(style_key, []).append((u, v, k))
 
         # Keep arrow heads outside the node markers so they stay visible
         arrow_margin = int(node_size ** 0.5 / 2) + 4
-        for (color, linestyle), edges in edges_by_style.items():
+        for (color, linestyle, rad), edges in edges_by_style.items():
             edge_artists = nx.draw_networkx_edges(
                                   G, pos, edgelist=edges,
                                   edge_color=color, style=linestyle, arrows=True,
                                   arrowstyle='-|>', arrowsize=25, width=2.2,
-                                  alpha=0.85, connectionstyle='arc3,rad=0.1',
+                                  alpha=0.85,
+                                  connectionstyle=f'arc3,rad={rad}',
                                   node_size=node_size,
                                   min_source_margin=arrow_margin,
                                   min_target_margin=arrow_margin, ax=ax)
@@ -266,6 +270,25 @@ class GraphVisualizer:
             plt.show()
 
         plt.close()
+
+    @staticmethod
+    def _edge_curvatures(G: nx.MultiDiGraph, base_rad: float = 0.12,
+                         step: float = 0.15) -> Dict[Any, float]:
+        """为同一方向、同一对节点间的多条边分配递增弧度，避免线条互相覆盖。
+
+        反向边使用同一组弧度即可，因为 arc3 的弧向是相对出发方向的，
+        正反两个方向会自然落在节点连线的两侧。
+        """
+        edges_by_pair = {}
+        for u, v, k in G.edges(keys=True):
+            edges_by_pair.setdefault((u, v), []).append((u, v, k))
+
+        curvatures = {}
+        for edges in edges_by_pair.values():
+            ordered = sorted(edges, key=lambda e: str(e[2]))
+            for i, edge_key in enumerate(ordered):
+                curvatures[edge_key] = round(base_rad + i * step, 2)
+        return curvatures
 
     def _edge_color(self, edge_type: str) -> str:
         """Resolve drawing color for an edge type"""

@@ -206,18 +206,27 @@ class InstructionFilter:
         # Skip token program transfer because they are handled by agnostic parser
         (TokenProgram.ID, TokenProgram.Instructions.TRANSFER),
         (TokenProgram.ID, TokenProgram.Instructions.TRANSFER_CHECKED),
-        (TokenProgram.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        # (TokenProgram.ID, TokenProgram.Instructions.SYNC_NATIVE),
         # TODO: 这里是为了跳过WSOL ATA 可能的close无关语义，但是也要注意, 其他token 的ATA 创建/关闭操作，是否有可能影响sandwich attack检测？
-        (TokenProgram.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
+        # (TokenProgram.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
         (Token2022Program.ID, Token2022Program.Instructions.TRANSFER),
         (Token2022Program.ID, Token2022Program.Instructions.TRANSFER_CHECKED),
-        (Token2022Program.ID, TokenProgram.Instructions.SYNC_NATIVE),
-        (Token2022Program.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
+        # (Token2022Program.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        # (Token2022Program.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
         (SystemProgram.ID, SystemProgram.Instructions.TRANSFER),
         # Skip Associated Token Program (redundant with token balances)
         (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE),
         (AssociatedTokenProgram.ID, AssociatedTokenProgram.Instructions.CREATE_IDEMPOTENT),
         (MemoProgram.ID, None),  # Skip all memo instructions
+    }
+
+    # 只有作用在「本交易内新建的 WSOL ATA」上时才跳过的指令：
+    # 它们只是 SOL 与 WSOL 之间的包装/赎回，不携带 sandwich 语义。
+    WSOL_CONVERSION_INSTRUCTIONS = {
+        (TokenProgram.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        (Token2022Program.ID, TokenProgram.Instructions.SYNC_NATIVE),
+        (TokenProgram.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
+        (Token2022Program.ID, TokenProgram.Instructions.CLOSE_ACCOUNT),
     }
 
     @staticmethod
@@ -241,6 +250,33 @@ class InstructionFilter:
             return True
 
         return False
+
+    @staticmethod
+    def should_skip_wsol_conversion(call, ata_creations) -> bool:
+        """
+        跳过作用在本交易新建 WSOL ATA 上的 syncNative / closeAccount
+
+        WSOL 账户由本交易的 AssociatedTokenProgram create 指令建立且 mint 为
+        WSOL 时，这两个指令只是把 SOL 包装成 WSOL（或关掉包装账户），与
+        sandwich 的检测目标无关。token transfer 不在此列：WSOL 转账本身是
+        真实的资金流，不能丢。
+
+        Args:
+            call: InstructionCall（读取 program_id / instruction_type / accounts）
+            ata_creations: 本交易解析出的 ATA 创建记录（含 account / mint）
+
+        Returns:
+            True if the instruction only wraps/unwraps WSOL
+        """
+        if (call.program_id, call.instruction_type) not in \
+                InstructionFilter.WSOL_CONVERSION_INSTRUCTIONS:
+            return False
+
+        wsol_accounts = {
+            creation.account for creation in ata_creations
+            if creation.mint == NativeMint.WSOL
+        }
+        return any(account in wsol_accounts for account in call.accounts)
 
     @staticmethod
     def should_skip_with_children(instruction_id: str, filtered_parents: set) -> bool:

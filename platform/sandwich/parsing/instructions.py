@@ -71,7 +71,8 @@ class InstructionParser:
         signature: str,
         outer_instructions: List[Dict[str, Any]],
         inner_instructions: List[Dict[str, Any]],
-        account_keys: List[str]
+        account_keys: List[str],
+        ata_creations: List[Any] = ()
     ) -> List[InstructionCall]:
         """
         Parse all instructions from a transaction
@@ -81,6 +82,8 @@ class InstructionParser:
             outer_instructions: Top-level instructions
             inner_instructions: CPI instructions grouped by outer index
             account_keys: List of all account public keys
+            ata_creations: ATA creations parsed from the same transaction (used to
+                drop WSOL wrap/unwrap bookkeeping)
 
         Returns:
             List of InstructionCall objects
@@ -106,6 +109,11 @@ class InstructionParser:
 
             # Check if should be filtered
             if InstructionFilter.should_skip(call.program_id, call.instruction_type):
+                filtered_instruction_ids.add(call.instruction_id)
+                continue
+
+            # WSOL 包装/赎回（syncNative / closeAccount）不是 attack 语义
+            if InstructionFilter.should_skip_wsol_conversion(call, ata_creations):
                 filtered_instruction_ids.add(call.instruction_id)
                 continue
 
@@ -136,6 +144,11 @@ class InstructionParser:
 
                 # Check if should be filtered
                 if InstructionFilter.should_skip(call.program_id, call.instruction_type):
+                    filtered_instruction_ids.add(call.instruction_id)
+                    continue
+
+                # WSOL 包装/赎回（syncNative / closeAccount）不是 attack 语义
+                if InstructionFilter.should_skip_wsol_conversion(call, ata_creations):
                     filtered_instruction_ids.add(call.instruction_id)
                     continue
 

@@ -37,6 +37,8 @@ class TransactionParser:
                 'token_transfers': [TokenTransfer, ...],
                 'sol_transfers': [SolTransfer, ...],
                 'instructions': [InstructionCall, ...],
+                'ata_creations': [AssociatedTokenAccountCreation, ...],
+                'account_closes': [TokenAccountClose, ...],
                 'fee': int,
                 'success': bool
             }
@@ -59,10 +61,12 @@ class TransactionParser:
         token_transfers = agnostic_results['token_transfers']
         sol_transfers = agnostic_results['sol_transfers']
         ata_creations = agnostic_results['ata_creations']
+        account_closes = agnostic_results['account_closes']
 
         # Parse all instructions (complete execution trace)
         instructions = self.instruction_parser.parse_transaction(
-            signature, outer_instructions, inner_instructions, account_keys
+            signature, outer_instructions, inner_instructions, account_keys,
+            ata_creations=ata_creations
         )
 
         # Extract token balances
@@ -88,6 +92,7 @@ class TransactionParser:
             'token_transfers': token_transfers,
             'sol_transfers': sol_transfers,
             'ata_creations': ata_creations,
+            'account_closes': account_closes,
             'instructions': instructions,
             'pre_token_balances': pre_token_balances,
             'post_token_balances': post_token_balances,

@@ -4,7 +4,9 @@ Graph builder for constructing transaction graphs from parsed data
 from typing import List, Dict, Any, Set, Tuple
 import networkx as nx
 
-from sandwich.parsing.transfers import TokenTransfer, SolTransfer, AssociatedTokenAccountCreation
+from sandwich.parsing.transfers import (
+    TokenTransfer, SolTransfer, AssociatedTokenAccountCreation, TokenAccountClose
+)
 from sandwich.parsing.instructions import InstructionCall
 from log import setup_logger
 
@@ -99,6 +101,11 @@ class TransactionGraphBuilder:
         # Add ATA creations (creates own and has_mint edges)
         for ata in parsed_tx.get('ata_creations', []):
             self._add_ata_creation_to_graph(G, ata)
+
+        # closeAccount 的 owner 字段同样给出 token account 归属。WSOL 包装账户常在
+        # 同一交易内开/关且不落在 pre/post balance 里，只能从这里拿到 own 关系。
+        for close in parsed_tx.get('account_closes', []):
+            self._add_account_close_to_graph(G, close)
 
         # Add token transfers
         for transfer in parsed_tx.get('token_transfers', []):
@@ -365,8 +372,7 @@ class TransactionGraphBuilder:
                               label=f"Wallet:{owner[:8]}")
 
                 # Add own edge
-                if not G.has_edge(owner, account_address):
-                    G.add_edge(owner, account_address, edge_type=self.OWN)
+                self._add_own_edge(G, owner, account_address)
 
     def _add_ata_creation_to_graph(self, G: nx.MultiDiGraph, ata: AssociatedTokenAccountCreation):
         """
@@ -401,12 +407,39 @@ class TransactionGraphBuilder:
                       label=f"Mint:{ata.mint[:8]}")
 
         # Add OWN edge: wallet -> token account
-        if not G.has_edge(ata.wallet, ata.account):
-            G.add_edge(ata.wallet, ata.account, edge_type=self.OWN)
+        self._add_own_edge(G, ata.wallet, ata.account)
 
         # Add HAS_MINT edge: token account -> mint
         if not G.has_edge(ata.account, ata.mint):
             G.add_edge(ata.account, ata.mint, edge_type=self.HAS_MINT)
+
+    def _add_own_edge(self, G: nx.MultiDiGraph, owner: str, account: str) -> None:
+        """Add wallet -> token account ownership, keeping a single own edge.
+
+        The same relation is derivable from token balances, the ATA create
+        instruction and the closeAccount instruction, so the sources are unioned
+        instead of producing parallel edges.
+        """
+        existing = G.get_edge_data(owner, account) or {}
+        if any(attrs.get('edge_type') == self.OWN for attrs in existing.values()):
+            return
+        G.add_edge(owner, account, edge_type=self.OWN)
+
+    def _add_account_close_to_graph(self, G: nx.MultiDiGraph, close: TokenAccountClose) -> None:
+        """Add the owner -> token account edge from a closeAccount instruction"""
+        if not G.has_node(close.account):
+            G.add_node(close.account,
+                      node_type=self.TOKEN_ACCOUNT,
+                      address=close.account,
+                      label=f"TA:{close.account[:8]}")
+
+        if not G.has_node(close.owner):
+            G.add_node(close.owner,
+                      node_type=self.WALLET,
+                      address=close.owner,
+                      label=f"Wallet:{close.owner[:8]}")
+
+        self._add_own_edge(G, close.owner, close.account)
 
     def _add_token_transfer_to_graph(self, G: nx.MultiDiGraph, transfer: TokenTransfer):
         """Add token transfer edge to graph (nodes/relationships created from token balances)"""
