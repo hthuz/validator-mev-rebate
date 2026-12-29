@@ -23,6 +23,34 @@ logger = setup_logger(__name__)
 DEX_INDEX = {program_id: idx for idx, program_id in enumerate(DEX_PROGRAMS)}
 SWAP_KIND_INDEX = {'buy': 0, 'sell': 1, 'swap': 2, 'other': 3}
 
+# 各节点类型的特征列名，顺序必须与下方 _extract_*_features 的返回值一致。
+# 解释分析（evaluation/explain）用它把特征下标翻译成可读名字。
+NODE_FEATURE_NAMES = {
+    'transaction': [
+        'fee_log', 'position', 'num_transfers', 'num_token_transfers',
+        'num_sol_transfers', 'num_instructions', 'num_swaps', 'num_unique_mints',
+        'num_initiated_programs', 'success', 'signer_tx_count',
+        'signer_prev_gap', 'signer_next_gap', 'mint_tx_count',
+    ],
+    'swap': [
+        'dex_id', 'kind_buy', 'kind_sell', 'kind_swap', 'kind_other', 'is_inner',
+        'stack_height', 'outer_index', 'inner_index', 'token_volume', 'sol_volume',
+        'num_transfers', 'num_sol_transfers', 'num_accounts', 'arg_amount_total',
+        'arg_amount_max',
+    ],
+    'wallet': [
+        'num_transactions', 'transfers_in', 'transfers_out', 'in_degree', 'out_degree',
+        'sol_in_volume', 'sol_out_volume', 'token_in_volume', 'token_out_volume',
+        'num_token_accounts_owned',
+    ],
+    'token_account': [
+        'num_transactions', 'transfers_in', 'transfers_out', 'in_degree', 'out_degree',
+        'token_in_volume', 'token_out_volume', 'num_owner_wallets',
+    ],
+    'program': ['is_dex', 'is_builtin', 'invoke_count', 'cpi_out_count', 'num_transactions'],
+    'mint': ['num_transactions', 'num_holders', 'num_holder_wallets'],
+}
+
 
 class GraphConverter:
     """Convert NetworkX MultiDiGraph to PyG HeteroData"""

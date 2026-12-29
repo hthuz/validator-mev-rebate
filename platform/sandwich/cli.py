@@ -3,7 +3,7 @@
 import argparse
 import sys
 
-from sandwich.commands import collect, evaluate, train, transform, visualize
+from sandwich.commands import collect, evaluate, explain, train, transform, visualize
 
 
 def build_parser():
@@ -12,7 +12,7 @@ def build_parser():
         description="Solana sandwich 检测：数据获取、转换、训练、可视化与评估",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for module in (collect, transform, train, visualize, evaluate):
+    for module in (collect, transform, train, visualize, evaluate, explain):
         module.register(subparsers)
     return parser
 

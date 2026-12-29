@@ -18,8 +18,7 @@ def register(subparsers):
     actions = parser.add_subparsers(dest="action", required=True)
 
     transaction = actions.add_parser("transaction", help="可视化单笔交易图")
-    transaction.add_argument("--parquet", required=True,
-                             help="Parquet 路径或 SANDWICH_BLOCK_PATH 下的文件名")
+    transaction.add_argument("--slot", type=int, required=True, help="交易所在 Slot")
     transaction.add_argument("--signature", required=True, help="交易签名")
     _add_graph_options(transaction)
     transaction.set_defaults(handler=run_transaction)
@@ -57,11 +56,6 @@ def register(subparsers):
     dataset.set_defaults(handler=run_dataset)
 
 
-def _resolve_parquet(parquet):
-    path = Path(parquet)
-    return str(path.resolve()) if path.exists() else parquet
-
-
 def _draw(graph, args, default_output):
     from sandwich.visualization.graph import GraphVisualizer
 
@@ -88,10 +82,10 @@ def run_transaction(args):
     from sandwich.graphs.transaction import TransactionGraphBuilder
     from sandwich.parsing.transaction import TransactionParser
 
-    parquet = _resolve_parquet(args.parquet)
+    parquet = f"block_{args.slot}.parquet"
     tx = TransactionDataLoader().get_transaction_by_signature(parquet, args.signature)
     if tx is None:
-        print(f"Transaction not found in {args.parquet}: {args.signature}")
+        print(f"Transaction not found in slot {args.slot}: {args.signature}")
         return 1
     parsed = TransactionParser().parse_transaction(tx)
     graph = TransactionGraphBuilder().build_graph(parsed, include_instructions=True)

@@ -109,9 +109,9 @@ uv run python -m sandwich.cli visualize dataset \
     --dataset-dir output/pyg_dataset_balanced \
     --output-dir output/dataset_analysis
 
-# 单笔交易图；--parquet 也接受 SANDWICH_BLOCK_PATH 下的文件名
+# 单笔交易图；按 --slot 直接定位 block_<slot>.parquet
 uv run python -m sandwich.cli visualize transaction \
-    --parquet block_346464000.parquet \
+    --slot 346464000 \
     --signature <transaction_signature> \
     --output output/transaction.png
 
