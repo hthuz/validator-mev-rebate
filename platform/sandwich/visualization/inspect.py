@@ -2,19 +2,23 @@
 
 from collections import Counter
 
+from sandwich.graphs.schema import NodeType
+
 NODE_FIELDS = {
-    "transaction": [
+    NodeType.TRANSACTION: [
         "signer", "position_in_slot", "is_sandwich",
         "sandwich_role", "num_swaps", "num_transfers", "success",
     ],
-    "swap": [
+    NodeType.SWAP: [
         "swap_kind", "program_name", "outer_index", "inner_index",
         "is_inner", "token_volume", "sol_volume",
     ],
-    "program": ["address", "program_name", "is_dex", "num_transactions"],
-    "wallet": ["address", "label", "num_transactions"],
-    "token_account": ["address", "label", "num_transactions", "transfers_in", "transfers_out"],
-    "mint": ["address", "label", "num_transactions"],
+    NodeType.PROGRAM: ["address", "program_name", "is_dex", "num_transactions"],
+    NodeType.WALLET: ["address", "label", "num_transactions"],
+    NodeType.TOKEN_ACCOUNT: [
+        "address", "label", "num_transactions", "transfers_in", "transfers_out",
+    ],
+    NodeType.MINT: ["address", "label", "num_transactions"],
 }
 DEFAULT_NODE_FIELDS = ["address", "label"]
 EDGE_FIELDS = [
@@ -40,7 +44,7 @@ def describe(graph, source, node_limit=5, edge_limit=3):
         node_type = attrs.get("node_type", "unknown")
         node_types[node_type] += 1
 
-        if node_type == "transaction":
+        if node_type == NodeType.TRANSACTION:
             labels["sandwich" if attrs.get("is_sandwich") else "non_sandwich"] += 1
             labels["total"] += 1
 

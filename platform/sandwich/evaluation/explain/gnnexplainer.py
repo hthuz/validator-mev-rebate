@@ -18,7 +18,7 @@ from sandwich.evaluation.explain.inference import (
     resolve_thresholds,
 )
 from sandwich.evaluation.methods.base import PreflightError
-from sandwich.graphs.converter import NODE_FEATURE_NAMES
+from sandwich.graphs.schema import NODE_FEATURE_NAMES
 
 
 class _GraphHead(torch.nn.Module):

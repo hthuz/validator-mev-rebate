@@ -4,7 +4,7 @@ import json
 import pickle
 from pathlib import Path
 
-from sandwich.graphs.transaction import signature_from_node
+from sandwich.graphs.schema import NodeType
 
 
 def _category(prediction, label):
@@ -24,7 +24,7 @@ def _load_transaction_nodes(graph_path):
     return [
         (node_id, attrs)
         for node_id, attrs in graph.nodes(data=True)
-        if attrs.get("node_type") == "transaction"
+        if attrs.get("node_type") == NodeType.TRANSACTION
     ]
 
 
@@ -115,7 +115,7 @@ def export_test_cases(
             elif index < len(transaction_nodes):
                 node_id, attrs = transaction_nodes[index]
                 case.update({
-                    "signature": signature_from_node(str(node_id)),
+                    "signature": str(node_id),
                     "node_id": str(node_id),
                     "position_in_slot": attrs.get("position_in_slot"),
                     "signer": attrs.get("signer"),

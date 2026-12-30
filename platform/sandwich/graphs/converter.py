@@ -15,6 +15,10 @@ import numpy as np
 from torch_geometric.data import HeteroData
 
 from sandwich.parsing.programs import DEX_PROGRAMS
+from sandwich.graphs.schema import (
+    BIDIRECTIONAL_EDGE_TYPES, EDGE_TYPES, NODE_FEATURE_NAMES, NODE_TYPES,
+    REVERSE_EDGE_MAP, EdgeType, NodeType,
+)
 from log import setup_logger
 
 logger = setup_logger(__name__)
@@ -23,101 +27,9 @@ logger = setup_logger(__name__)
 DEX_INDEX = {program_id: idx for idx, program_id in enumerate(DEX_PROGRAMS)}
 SWAP_KIND_INDEX = {'buy': 0, 'sell': 1, 'swap': 2, 'other': 3}
 
-# 各节点类型的特征列名，顺序必须与下方 _extract_*_features 的返回值一致。
-# 解释分析（evaluation/explain）用它把特征下标翻译成可读名字。
-NODE_FEATURE_NAMES = {
-    'transaction': [
-        'fee_log', 'position', 'num_transfers', 'num_token_transfers',
-        'num_sol_transfers', 'num_instructions', 'num_swaps', 'num_unique_mints',
-        'num_initiated_programs', 'success', 'signer_tx_count',
-        'signer_prev_gap', 'signer_next_gap', 'mint_tx_count',
-    ],
-    'swap': [
-        'dex_id', 'kind_buy', 'kind_sell', 'kind_swap', 'kind_other', 'is_inner',
-        'stack_height', 'outer_index', 'inner_index', 'token_volume', 'sol_volume',
-        'num_transfers', 'num_sol_transfers', 'num_accounts', 'arg_amount_total',
-        'arg_amount_max',
-    ],
-    'wallet': [
-        'num_transactions', 'transfers_in', 'transfers_out', 'in_degree', 'out_degree',
-        'sol_in_volume', 'sol_out_volume', 'token_in_volume', 'token_out_volume',
-        'num_token_accounts_owned',
-    ],
-    'token_account': [
-        'num_transactions', 'transfers_in', 'transfers_out', 'in_degree', 'out_degree',
-        'token_in_volume', 'token_out_volume', 'num_owner_wallets',
-    ],
-    'program': ['is_dex', 'is_builtin', 'invoke_count', 'cpi_out_count', 'num_transactions'],
-    'mint': ['num_transactions', 'num_holders', 'num_holder_wallets'],
-}
-
-
+# 各节点类型的特征列名与关系表都在 schema 里声明，这里只负责按名取值计算特征。
 class GraphConverter:
     """Convert NetworkX MultiDiGraph to PyG HeteroData"""
-
-    # Node types in order
-    NODE_TYPES = ['transaction', 'swap', 'wallet', 'token_account', 'program', 'mint']
-
-    # Edge types as (source_type, edge_type, dest_type)
-    EDGE_TYPES = [
-        # Transaction initiates program
-        ('transaction', 'initiates', 'program'),
-
-        # Transaction executes a DEX swap event
-        ('transaction', 'executes', 'swap'),
-        ('swap', 'via', 'program'),
-
-        # Transaction / swap directly touch the entities they involve
-        ('transaction', 'touches', 'wallet'),
-        ('transaction', 'touches', 'token_account'),
-        ('transaction', 'touches', 'mint'),
-        ('swap', 'touches', 'token_account'),
-        ('swap', 'touches', 'mint'),
-
-        # Transaction signer (fee payer). Attacker frontrun/backrun share a signer,
-        # which is a real signal the GNN can exploit through message passing.
-        ('transaction', 'signer', 'wallet'),
-
-        # Transaction ordering within a slot
-        ('transaction', 'precedes', 'transaction'),
-
-        # Program invokes program (CPI)
-        ('program', 'invoke', 'program'),
-
-        # Token transfers (most common: token_account to token_account)
-        ('token_account', 'transfer', 'token_account'),
-        ('wallet', 'transfer', 'token_account'),
-        ('token_account', 'transfer', 'wallet'),
-
-        # SOL transfers
-        ('wallet', 'sol_transfer', 'wallet'),
-        ('wallet', 'sol_transfer', 'token_account'),
-
-        # Ownership
-        ('wallet', 'own', 'token_account'),
-        ('token_account', 'own', 'token_account'),
-
-        # Mint relationships
-        ('token_account', 'has_mint', 'mint'),
-    ]
-
-    # Reverse edges so that transaction/swap nodes actually receive messages.
-    # Without these, no edge ever points *into* a transaction node and the GNN's
-    # transaction embeddings stay at their input projection (i.e. it degenerates
-    # into an MLP).
-    REVERSE_EDGE_MAP = {
-        ('transaction', 'initiates', 'program'): ('program', 'initiates', 'transaction'),
-        ('transaction', 'executes', 'swap'): ('swap', 'executes', 'transaction'),
-        ('swap', 'via', 'program'): ('program', 'via', 'swap'),
-        ('transaction', 'touches', 'wallet'): ('wallet', 'touches', 'transaction'),
-        ('transaction', 'touches', 'token_account'):
-            ('token_account', 'touches', 'transaction'),
-        ('transaction', 'touches', 'mint'): ('mint', 'touches', 'transaction'),
-        ('transaction', 'signer', 'wallet'): ('wallet', 'signer', 'transaction'),
-    }
-
-    # Self-relation that should be made bidirectional (order both ways)
-    BIDIRECTIONAL_EDGE_TYPES = [('transaction', 'precedes', 'transaction')]
 
     def __init__(self):
         logger.info("Initialized GraphConverter")
@@ -150,7 +62,7 @@ class GraphConverter:
         node_mappings = self._build_node_mappings(G)
 
         # Add nodes and features
-        for node_type in self.NODE_TYPES:
+        for node_type in NODE_TYPES:
             nodes = node_mappings[node_type]['nodes']
             node_to_idx = node_mappings[node_type]['mapping']
 
@@ -169,14 +81,14 @@ class GraphConverter:
             data[node_type].num_nodes = len(nodes)
 
             # Node labels (for transaction nodes)
-            if node_type == 'transaction':
+            if node_type == NodeType.TRANSACTION:
                 node_labels = self._extract_node_labels(G, nodes)
                 data[node_type].y = torch.tensor(node_labels, dtype=torch.long)
 
             logger.debug(f"Added {len(nodes)} {node_type} nodes")
 
         # Add edges and features
-        for src_type, edge_type, dst_type in self.EDGE_TYPES:
+        for src_type, edge_type, dst_type in EDGE_TYPES:
             # Skip if either node type doesn't exist
             if src_type not in node_mappings or dst_type not in node_mappings:
                 continue
@@ -205,12 +117,12 @@ class GraphConverter:
             logger.debug(f"Added {len(edges)} ({src_type}, {edge_type}, {dst_type}) edges")
 
         # Add reverse edges so transaction/swap nodes receive message-passing updates
-        for forward, reverse in self.REVERSE_EDGE_MAP.items():
+        for forward, reverse in REVERSE_EDGE_MAP.items():
             if forward in data.edge_types and reverse not in data.edge_types:
                 data[reverse].edge_index = data[forward].edge_index.flip(0)
 
         # Make ordering relations bidirectional
-        for edge_type in self.BIDIRECTIONAL_EDGE_TYPES:
+        for edge_type in BIDIRECTIONAL_EDGE_TYPES:
             if edge_type in data.edge_types:
                 ei = data[edge_type].edge_index
                 data[edge_type].edge_index = torch.cat([ei, ei.flip(0)], dim=1)
@@ -231,7 +143,7 @@ class GraphConverter:
         """
         mappings = {}
 
-        for node_type in self.NODE_TYPES:
+        for node_type in NODE_TYPES:
             nodes = [
                 n for n, d in G.nodes(data=True)
                 if d.get('node_type') == node_type
@@ -273,22 +185,22 @@ class GraphConverter:
         features = []
 
         # Precompute per-slot transaction context (signer / mint adjacency) once
-        tx_context = self._build_tx_context(G) if node_type == 'transaction' else None
+        tx_context = self._build_tx_context(G) if node_type == NodeType.TRANSACTION else None
 
         for node in nodes:
             data = G.nodes[node]
 
-            if node_type == 'transaction':
+            if node_type == NodeType.TRANSACTION:
                 feat = self._extract_transaction_features(G, node, data, tx_context)
-            elif node_type == 'swap':
+            elif node_type == NodeType.SWAP:
                 feat = self._extract_swap_features(G, node, data)
-            elif node_type == 'wallet':
+            elif node_type == NodeType.WALLET:
                 feat = self._extract_wallet_features(G, node, data)
-            elif node_type == 'token_account':
+            elif node_type == NodeType.TOKEN_ACCOUNT:
                 feat = self._extract_token_account_features(G, node, data)
-            elif node_type == 'program':
+            elif node_type == NodeType.PROGRAM:
                 feat = self._extract_program_features(G, node, data)
-            elif node_type == 'mint':
+            elif node_type == NodeType.MINT:
                 feat = self._extract_mint_features(G, node, data)
             else:
                 feat = [0.0]  # Fallback
@@ -323,28 +235,28 @@ class GraphConverter:
 
         for _, _, attrs in G.in_edges(node, data=True):
             et = attrs.get('edge_type')
-            if et == 'sol_transfer':
+            if et == EdgeType.SOL_TRANSFER:
                 stats['sol_in'] += float(attrs.get('amount') or 0)
-            elif et == 'transfer':
+            elif et == EdgeType.TRANSFER:
                 stats['token_in'] += float(attrs.get('amount') or 0)
-            elif et == 'own':
+            elif et == EdgeType.OWN:
                 stats['own_in'] += 1
-            elif et == 'has_mint':
+            elif et == EdgeType.HAS_MINT:
                 stats['has_mint_in'] += 1
-            elif et == 'invoke':
+            elif et == EdgeType.INVOKE:
                 stats['invoke_in'] += 1
 
         for _, _, attrs in G.out_edges(node, data=True):
             et = attrs.get('edge_type')
-            if et == 'sol_transfer':
+            if et == EdgeType.SOL_TRANSFER:
                 stats['sol_out'] += float(attrs.get('amount') or 0)
-            elif et == 'transfer':
+            elif et == EdgeType.TRANSFER:
                 stats['token_out'] += float(attrs.get('amount') or 0)
-            elif et == 'own':
+            elif et == EdgeType.OWN:
                 stats['own_out'] += 1
-            elif et == 'has_mint':
+            elif et == EdgeType.HAS_MINT:
                 stats['has_mint_out'] += 1
-            elif et == 'invoke':
+            elif et == EdgeType.INVOKE:
                 stats['invoke_out'] += 1
             elif et == 'initiates':
                 stats['initiates_out'] += 1

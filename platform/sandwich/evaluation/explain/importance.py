@@ -19,7 +19,7 @@ from sandwich.evaluation.explain.inference import (
     predict_batch,
     resolve_thresholds,
 )
-from sandwich.graphs.converter import NODE_FEATURE_NAMES
+from sandwich.graphs.schema import NODE_FEATURE_NAMES
 
 
 def _binary_metrics(probs, labels, threshold):

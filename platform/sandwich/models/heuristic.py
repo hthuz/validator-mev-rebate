@@ -18,6 +18,8 @@ from typing import Dict, List, Set, Tuple
 
 import networkx as nx
 
+from sandwich.graphs.schema import EdgeType, NodeType
+
 Event = Tuple[int, str, str, str, float]  # (position, tx_node, signer, kind, volume)
 
 
@@ -25,15 +27,15 @@ def _tx_swaps(G: nx.MultiDiGraph, tx: str) -> List[Tuple[str, float, Set[str]]]:
     """Return (swap_kind, token_volume, mints) for swaps executed by a tx."""
     result = []
     for _, swap, attrs in G.out_edges(tx, data=True):
-        if attrs.get('edge_type') != 'executes':
+        if attrs.get('edge_type') != EdgeType.EXECUTES:
             continue
         data = G.nodes[swap]
         kind = data.get('swap_kind', 'other')
         volume = float(data.get('token_volume', 0) or 0)
         mints = {
             dst for _, dst, a in G.out_edges(swap, data=True)
-            if a.get('edge_type') == 'touches'
-            and G.nodes[dst].get('node_type') == 'mint'
+            if a.get('edge_type') == EdgeType.TOUCHES
+            and G.nodes[dst].get('node_type') == NodeType.MINT
         }
         result.append((kind, volume, mints))
     return result
@@ -44,7 +46,7 @@ def detect_sandwich(G: nx.MultiDiGraph) -> Set[str]:
     events: Dict[str, List[Event]] = {}
 
     for tx, data in G.nodes(data=True):
-        if data.get('node_type') != 'transaction':
+        if data.get('node_type') != NodeType.TRANSACTION:
             continue
         signer = data.get('signer')
         if not signer:

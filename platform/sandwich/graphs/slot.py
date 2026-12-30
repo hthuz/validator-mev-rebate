@@ -9,7 +9,8 @@ from typing import List, Dict, Any, Optional, Tuple
 import networkx as nx
 
 from sandwich.parsing.transaction import TransactionParser
-from sandwich.graphs.transaction import TransactionGraphBuilder, tx_node_id
+from sandwich.graphs.transaction import TransactionGraphBuilder
+from sandwich.graphs.schema import EdgeType, NodeType
 from sandwich.data.loader import TransactionDataLoader
 from log import setup_logger
 
@@ -123,7 +124,7 @@ class SlotGraphBuilder:
 
                 # Add position metadata to transaction node
                 tx_signature = parsed_tx['signature']
-                tx_id = tx_node_id(tx_signature)
+                tx_id = tx_signature
 
                 # Merge nodes
                 for node, attrs in tx_graph.nodes(data=True):
@@ -132,7 +133,7 @@ class SlotGraphBuilder:
                         G.add_node(node, **attrs)
 
                         # Initialize statistics for non-transaction nodes
-                        if attrs.get('node_type') != 'transaction':
+                        if attrs.get('node_type') != NodeType.TRANSACTION:
                             node_stats[node] = {
                                 'num_transactions': 1,
                                 'first_tx': tx_signature,
@@ -228,14 +229,14 @@ class SlotGraphBuilder:
         tx_nodes = [
             (node, G.nodes[node].get('position_in_slot', 0))
             for node in G.nodes
-            if G.nodes[node].get('node_type') == 'transaction'
+            if G.nodes[node].get('node_type') == NodeType.TRANSACTION
         ]
         if len(tx_nodes) < 2:
             return
 
         tx_nodes.sort(key=lambda x: x[1])
         for (u, pos_u), (v, pos_v) in zip(tx_nodes, tx_nodes[1:]):
-            G.add_edge(u, v, edge_type='precedes', gap=abs(pos_v - pos_u))
+            G.add_edge(u, v, edge_type=EdgeType.PRECEDES, gap=abs(pos_v - pos_u))
 
     def merge_slot(
         self,
@@ -336,9 +337,9 @@ class SlotGraphBuilder:
             node_type = data.get('node_type')
             num_tx = data.get('num_transactions', 0)
 
-            if node_type == 'wallet' and num_tx > 0:
+            if node_type == NodeType.WALLET and num_tx > 0:
                 most_active_wallets.append((node, num_tx))
-            elif node_type == 'program' and num_tx > 0:
+            elif node_type == NodeType.PROGRAM and num_tx > 0:
                 most_active_programs.append((node, num_tx))
 
         most_active_wallets.sort(key=lambda x: x[1], reverse=True)

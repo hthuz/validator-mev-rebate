@@ -8,7 +8,7 @@ import torch
 
 from sandwich.evaluation.cases import Case
 from sandwich.evaluation.methods.base import PreflightError
-from sandwich.graphs.transaction import signature_from_node
+from sandwich.graphs.schema import NodeType
 from sandwich.models.gnn import create_model
 
 CANONICAL_ORDER_KEY = "canonical_edge_order"
@@ -109,7 +109,7 @@ def _check_dataset(ids, processed_dir, node_types, edge_types, node_feature_dims
         raise PreflightError(f"未找到 {sample_path}，数据集可能未转换或 split 索引越界")
 
     data = torch.load(sample_path, weights_only=False)
-    if "transaction" not in data.node_types:
+    if NodeType.TRANSACTION not in data.node_types:
         raise PreflightError(f"{sample_path} 不含 transaction 节点，不是预期的异构图")
 
     missing = [node for node in data.node_types if node not in node_feature_dims]
@@ -224,10 +224,10 @@ def predict(args, ctx):
 
         tx_nodes = [
             node for node, attrs in graph.nodes(data=True)
-            if attrs.get("node_type") == "transaction"
+            if attrs.get("node_type") == NodeType.TRANSACTION
         ]
-        sigs = [signature_from_node(node) for node in tx_nodes]
-        dataset_rows = int(data["transaction"].x.shape[0])
+        sigs = [str(node) for node in tx_nodes]
+        dataset_rows = int(data[NodeType.TRANSACTION].x.shape[0])
         if len(sigs) != dataset_rows:
             skipped.append({
                 "slot": slot,

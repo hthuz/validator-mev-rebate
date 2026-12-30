@@ -210,10 +210,10 @@ def test_graph_inspect():
 
     graph = nx.MultiDiGraph()
     graph.graph.update({'graph_type': 'slot_merged', 'slot': 1, 'has_sandwich': True})
-    graph.add_node('tx:1', node_type='transaction',
+    graph.add_node('sig-1', node_type='transaction',
                    is_sandwich=True, position_in_slot=0)
     graph.add_node('wallet:1', node_type='wallet', address='W' * 44)
-    graph.add_edge('tx:1', 'wallet:1', key=0, edge_type='signer')
+    graph.add_edge('sig-1', 'wallet:1', key=0, edge_type='signer')
 
     report = describe(graph, 'slot_1.pkl', node_limit=1, edge_limit=1)
     assert report['node_counts'] == {'transaction': 1, 'wallet': 1}
@@ -335,7 +335,7 @@ def test_test_case_export():
         graph = nx.MultiDiGraph(slot=1)
         for index, signature in enumerate(("sig-tp", "sig-fp", "sig-fn", "sig-tn")):
             graph.add_node(
-                f"tx:{signature}",
+                signature,
                 node_type="transaction",
                 position_in_slot=index,
                 signer="signer-a",

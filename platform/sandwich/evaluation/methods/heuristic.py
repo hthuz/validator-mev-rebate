@@ -5,7 +5,7 @@ import pickle
 
 from sandwich.evaluation.cases import Case
 from sandwich.evaluation.scope import graph_files
-from sandwich.graphs.transaction import signature_from_node
+from sandwich.graphs.schema import NodeType
 from sandwich.models.heuristic import detect_sandwich
 
 
@@ -38,7 +38,7 @@ def predict(args, ctx):
             cases.append(Case(
                 method="heuristic",
                 slot=slot,
-                sig=signature_from_node(node),
+                sig=str(node),
                 score=1.0,
                 position=int(attrs.get("position_in_slot", -1) or -1),
                 signer=str(attrs.get("signer", "")),

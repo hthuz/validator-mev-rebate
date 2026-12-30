@@ -6,7 +6,7 @@
 import pickle
 
 from sandwich.evaluation.methods import heuristic
-from sandwich.graphs.transaction import signature_from_node
+from sandwich.graphs.schema import NodeType
 
 
 def _prf(tp, fp, fn):
@@ -43,12 +43,12 @@ def run(args, scope):
         flagged_nodes = set()
         tx_total = 0
         for node_id, attrs in graph.nodes(data=True):
-            if attrs.get("node_type") != "transaction":
+            if attrs.get("node_type") != NodeType.TRANSACTION:
                 continue
             tx_total += 1
             if attrs.get("is_sandwich"):
                 gold.add(node_id)
-            if signature_from_node(node_id) in flagged:
+            if node_id in flagged:
                 flagged_nodes.add(node_id)
 
         node["tp"] += len(flagged_nodes & gold)

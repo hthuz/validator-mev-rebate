@@ -8,7 +8,7 @@ import pickle
 
 from sandwich.evaluation.cases import Case
 from sandwich.evaluation.scope import graph_files
-from sandwich.graphs.transaction import signature_from_node
+from sandwich.graphs.schema import NodeType
 
 
 def _slot_of(graph, path):
@@ -35,14 +35,14 @@ def predict(args, ctx):
 
         slot = _slot_of(graph, path)
         for node, attrs in graph.nodes(data=True):
-            if attrs.get("node_type") != "transaction":
+            if attrs.get("node_type") != NodeType.TRANSACTION:
                 continue
             if not attrs.get("is_sandwich", False):
                 continue
             cases.append(Case(
                 method="ck",
                 slot=int(slot),
-                sig=signature_from_node(node),
+                sig=str(node),
                 score=1.0,
                 position=int(attrs.get("position_in_slot", -1) or -1),
                 signer=str(attrs.get("signer", "")),

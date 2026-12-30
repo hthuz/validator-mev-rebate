@@ -8,6 +8,7 @@ import matplotlib.patheffects as pe
 from matplotlib.lines import Line2D
 from pathlib import Path
 
+from sandwich.graphs.schema import EdgeType, NodeType
 from log import setup_logger
 
 logger = setup_logger(__name__)
@@ -18,44 +19,44 @@ class GraphVisualizer:
 
     # Node color scheme: one saturated hue per type so nodes stay distinguishable
     NODE_COLORS = {
-        'transaction': '#D32F2F',      # Red
-        'wallet': '#1565C0',           # Blue
-        'token_account': '#F57C00',    # Orange
-        'mint': '#FBC02D',             # Yellow
-        'program': '#2E7D32',          # Green
-        'swap': '#7B1FA2',             # Purple
-        'unknown': '#616161'           # Gray
+        NodeType.TRANSACTION: '#D32F2F',   # Red
+        NodeType.WALLET: '#1565C0',        # Blue
+        NodeType.TOKEN_ACCOUNT: '#F57C00', # Orange
+        NodeType.MINT: '#FBC02D',          # Yellow
+        NodeType.PROGRAM: '#2E7D32',       # Green
+        NodeType.SWAP: '#7B1FA2',          # Purple
+        'unknown': '#616161'               # Gray
     }
 
     # Edge colors: distinct hues per semantic group, paired with line styles below
     EDGE_COLORS = {
-        'transfer': '#E91E63',         # Pink (token transfer)
-        'sol_transfer': '#039BE5',     # Blue (SOL transfer)
-        'initiates': '#F4511E',        # Deep orange (tx initiates program)
-        'invoke': '#FFA000',           # Amber (program invokes program, CPI)
-        'own': '#43A047',              # Green (ownership)
-        'has_mint': '#0097A7',         # Cyan (mint association)
-        'signer': '#00BFA5',           # Turquoise (tx signer/fee payer)
-        'executes': '#6A1B9A',         # Deep purple (tx executes swap)
-        'via': '#9575CD',              # Light purple (swap served by program)
-        'precedes': '#37474F',         # Dark slate (tx ordering in slot)
-        'touches': '#90A4AE',          # Blue gray (tx/swap touches wallet/token_account/mint)
-        'default': '#78909C'           # Gray
+        EdgeType.TRANSFER: '#E91E63',         # Pink (token transfer)
+        EdgeType.SOL_TRANSFER: '#039BE5',     # Blue (SOL transfer)
+        EdgeType.INITIATES: '#F4511E',        # Deep orange (tx initiates program)
+        EdgeType.INVOKE: '#FFA000',           # Amber (program invokes program, CPI)
+        EdgeType.OWN: '#43A047',              # Green (ownership)
+        EdgeType.HAS_MINT: '#0097A7',         # Cyan (mint association)
+        EdgeType.SIGNER: '#00BFA5',           # Turquoise (tx signer/fee payer)
+        EdgeType.EXECUTES: '#6A1B9A',         # Deep purple (tx executes swap)
+        EdgeType.VIA: '#9575CD',              # Light purple (swap served by program)
+        EdgeType.PRECEDES: '#37474F',         # Dark slate (tx ordering in slot)
+        EdgeType.TOUCHES: '#90A4AE',          # Blue gray (tx/swap touches entities)
+        'default': '#78909C'                  # Gray
     }
 
     # Edge line styles: second visual channel so edges sharing similar hues still differ
     EDGE_STYLES = {
-        'transfer': 'solid',
-        'sol_transfer': 'solid',
-        'initiates': 'solid',
-        'invoke': (0, (6, 2)),         # long dash
-        'own': (0, (1, 1.5)),          # dotted
-        'has_mint': (0, (5, 1, 1, 1)), # dash-dot
-        'signer': (0, (3, 1.5)),       # short dash
-        'executes': 'solid',
-        'via': (0, (1, 1.5)),          # dotted
-        'precedes': (0, (5, 1, 1, 1)), # dash-dot
-        'touches': (0, (1, 1.5)),      # dotted
+        EdgeType.TRANSFER: 'solid',
+        EdgeType.SOL_TRANSFER: 'solid',
+        EdgeType.INITIATES: 'solid',
+        EdgeType.INVOKE: (0, (6, 2)),         # long dash
+        EdgeType.OWN: (0, (1, 1.5)),          # dotted
+        EdgeType.HAS_MINT: (0, (5, 1, 1, 1)), # dash-dot
+        EdgeType.SIGNER: (0, (3, 1.5)),       # short dash
+        EdgeType.EXECUTES: 'solid',
+        EdgeType.VIA: (0, (1, 1.5)),          # dotted
+        EdgeType.PRECEDES: (0, (5, 1, 1, 1)), # dash-dot
+        EdgeType.TOUCHES: (0, (1, 1.5)),      # dotted
         'default': 'solid'
     }
 
@@ -116,7 +117,7 @@ class GraphVisualizer:
             nodes = [n for n, d in G.nodes(data=True) if d.get('node_type') == node_type]
             if nodes:
                 # Swap events are highlighted with a larger size and a thick dark border
-                is_swap = node_type == 'swap'
+                is_swap = node_type == NodeType.SWAP
                 node_collection = nx.draw_networkx_nodes(
                                       G, pos, nodelist=nodes,
                                       node_color=color,
@@ -169,7 +170,7 @@ class GraphVisualizer:
                 edge_type = data.get('edge_type')
 
                 # Show instruction type for invoke/initiates edges
-                if edge_type in ['invoke', 'initiates']:
+                if edge_type in [EdgeType.INVOKE, EdgeType.INITIATES]:
                     instruction_type = data.get('instruction_type')
                     depth = data.get('depth', 1)
 
@@ -193,15 +194,15 @@ class GraphVisualizer:
                     edge_labels[(u, v, key)] = label
 
                 # Swap execution: tx -> swap node
-                elif edge_type == 'executes':
+                elif edge_type == EdgeType.EXECUTES:
                     edge_labels[(u, v, key)] = f"swap#{data.get('outer_index', '?')}"
 
                 # Swap -> DEX program
-                elif edge_type == 'via':
+                elif edge_type == EdgeType.VIA:
                     edge_labels[(u, v, key)] = "via"
 
                 # Slot ordering between consecutive transactions
-                elif edge_type == 'precedes':
+                elif edge_type == EdgeType.PRECEDES:
                     edge_labels[(u, v, key)] = f"gap={data.get('gap', 1)}"
 
             # Draw edge labels with background
@@ -216,7 +217,7 @@ class GraphVisualizer:
 
         # Add title with graph info
         graph_type = G.graph.get('graph_type', 'single_transaction')
-        swap_count = sum(1 for _, d in G.nodes(data=True) if d.get('node_type') == 'swap')
+        swap_count = sum(1 for _, d in G.nodes(data=True) if d.get('node_type') == NodeType.SWAP)
 
         if graph_type == 'slot_merged':
             title = f"Slot Merged Graph\n"
@@ -301,7 +302,7 @@ class GraphVisualizer:
     @staticmethod
     def _node_label(node: Any, data: Dict[str, Any]) -> str:
         """Node display label (swap nodes show buy/sell/swap + DEX program name)"""
-        if data.get('node_type') == 'swap':
+        if data.get('node_type') == NodeType.SWAP:
             kind = data.get('swap_kind', 'swap')
             program_name = data.get('program_name')
             return f"{kind}\n{program_name}" if program_name else kind
@@ -312,10 +313,10 @@ class GraphVisualizer:
         """Create hierarchical layout based on node types"""
         # Group nodes by type
         layers = {
-            'transaction': [],
-            'swap': [],
-            'wallet': [],
-            'program': [],
+            NodeType.TRANSACTION: [],
+            NodeType.SWAP: [],
+            NodeType.WALLET: [],
+            NodeType.PROGRAM: [],
             'token_account': [],
             'mint': []
         }
